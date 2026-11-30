@@ -251,7 +251,7 @@ export const STUDY_PATH_MAX_CHECKS = 32;
 /** Max candidates attached to an ambiguous equation reference (PLAN_M2 3.3). */
 export const EQ_CANDIDATES_MAX = 8;
 /** Why a quote stayed `unchecked` (citations.detail, PLAN_M2 5 "unchecked 이유 미저장"). */
-export const UncheckedReason = z.enum(['work_budget', 'quote_too_long', 'text_too_long', 'uploaded_pdf']);
+export const UncheckedReason = z.enum(['work_budget', 'quote_too_long', 'text_too_long', 'uploaded_pdf', 'legacy_anchor']);
 export type UncheckedReason = z.infer<typeof UncheckedReason>;
 export const EqCandidateSchema = z.object({ equationId: IdSchema, sectionNumber: z.string().nullable(), pdfPage: PageNumberSchema.nullable() });
 export type EqCandidate = z.infer<typeof EqCandidateSchema>;

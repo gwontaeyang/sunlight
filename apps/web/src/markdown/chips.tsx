@@ -130,6 +130,7 @@ export function CitationChip({ ordinal }: { ordinal: number }) {
 
 /** Korean reason of an `unchecked` quote (citations.detail, PLAN_M2 3.3 uncheckedReason). */
 export const UNCHECKED_TEXT: Record<UncheckedReason, { chip: string; title: string }> = {
+  legacy_anchor: { chip: '이전 인용 미확인', title: '저장된 위치에서 인용 원문을 확인할 수 없습니다' },
   uploaded_pdf: { chip: '업로드 PDF · 대조 제한', title: '업로드 PDF에서는 인용 원문을 검증하지 않습니다' },
   work_budget: { chip: '작업량 초과', title: '대조 시간 한도' },
   quote_too_long: { chip: '인용이 너무 김', title: '인용이 너무 김' },

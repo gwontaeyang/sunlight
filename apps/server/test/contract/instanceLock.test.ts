@@ -1,7 +1,7 @@
 // Data-directory lock (instanceLock.ts) — unit tests and real-process startup races. Owner: supervisor.
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { acquireInstanceLock, InstanceLockError, isHolderAlive, processStartTime, type LockInfo } from '../../src/instanceLock';
 import { serverEnv as envFor, startServerProcess as start, startWithPortRetry, stopProcess as stop, waitFor } from '../helpers/proc';
 import { freePort } from '../helpers/server';
@@ -23,7 +23,7 @@ describe('instance lock (unit)', () => {
     a.release(); // stale handle: must not remove b's lock
     expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ role: 'restore' });
     b.release();
-    expect(readdirSync(join(file, '..'))).toEqual([]); // no temp or stale files left behind
+    expect(readdirSync(join(file, '..'))).toEqual(['instance.lock.guard.sqlite']); // the stable OS lock inode remains; no stale markers
   });
 
   it('takes over a stale lock (holder gone) and garbage content, but never a live one', () => {
@@ -40,6 +40,32 @@ describe('instance lock (unit)', () => {
     expect(existsSync(file)).toBe(false);
   });
 
+  it('excludes a second stale-claiming contender even while the legacy marker is absent, and releases after a move', () => {
+    const file = lockIn(tempDir());
+    writeFileSync(file, 'old marker from a stopped process');
+    const first = acquireInstanceLock(file, 'restore', { isAlive: dead });
+    const moved = file + '.moved';
+    renameSync(file, moved);
+    try {
+      expect(() => acquireInstanceLock(file, 'server', { isAlive: dead })).toThrow(InstanceLockError);
+    } finally {
+      first.release(moved);
+    }
+    expect(existsSync(moved)).toBe(false);
+    acquireInstanceLock(file, 'server').release();
+  });
+
+  it('does not declare a PID dead when the OS denies the liveness check', () => {
+    const check = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('permission'), { code: 'EPERM' });
+    });
+    try {
+      expect(isHolderAlive({ pid: 123, startTime: null, role: 'restore', acquiredAt: 0 })).toBe(true);
+    } finally {
+      check.mockRestore();
+    }
+  });
+
   it('liveness: a dead pid and a recycled pid (other start time) are not alive', () => {
     const me: LockInfo = { pid: process.pid, startTime: processStartTime(process.pid), role: 'server', acquiredAt: 0 };
     expect(isHolderAlive(me)).toBe(true);
@@ -51,6 +77,8 @@ describe('instance lock (unit)', () => {
 describe('instance lock (real processes)', () => {
   it('two servers started at the same time on one data dir: exactly one runs, the other exits 1 and changes nothing', async () => {
     const root = tempDir('sp-race-');
+    mkdirSync(join(root, 'data', 'run'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(root, 'data', 'run', 'instance.lock'), JSON.stringify({ pid: 2 ** 30, startTime: null, role: 'server', acquiredAt: 1 }));
     const [p1, p2] = [await freePort(), await freePort()];
     const [a, b] = await Promise.all([p1, p2].map((port) => startWithPortRetry(envFor(root, 'data', port), freePort)));
     await waitFor(() => [a, b].filter((s) => s.output().includes('listening on')).length + [a, b].filter((s) => s.child.exitCode !== null).length === 2, 'one winner and one loser');

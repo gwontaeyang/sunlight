@@ -115,6 +115,12 @@ describe('rangeMatchesQuote (re-check)', () => {
 });
 
 describe('word boundaries in the DOM re-check (review M1)', () => {
+  it('rejects an in-range stored offset when a scientific value differs at a superscript', () => {
+    const actual = 'The recorder sampled at 10³ Hz.';
+    const layer = makeLayer([[actual]]);
+    expect(anchorQuoteInTextLayer(layer, 1, actual.replace('³', '3'), 0).status).toBe('page_only');
+    expect(anchorQuoteInTextLayer(layer, 1, actual, 0).status).toBe('located');
+  });
   it('a line break is a word boundary: "now<br>here" never re-checks as "nowhere"', () => {
     const layer = makeLayer([['The robot is now'], ['here.']]);
     const dpt = textLayerText(layer);

@@ -2,13 +2,12 @@
 // busy threads, deletion during a run, disconnects. Owner B.
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { normalizeN1 } from '@study-paper/shared/anchor/normalize';
 import { parseSseEvent, type SseEvent } from '@study-paper/shared/contracts/sse';
 import { SEED_PAPER_ID } from '../../src/dev/seedFixture';
 import { CreateThreadRequest } from '@study-paper/shared/contracts/api';
 import type { LlmErrorCode } from '@study-paper/shared/contracts/tasks';
 import type { LlmAdapter, LlmEvent, LlmRunRequest } from '../../src/llm/adapter';
-import { createIdentity } from '../../src/routes/threads';
+import { createIdentity, quoteHash } from '../../src/routes/threads';
 import { MockLlmAdapter } from '../../src/llm/mockAdapter';
 import { startTestServer, type TestServer } from '../helpers/server';
 import { waitFor } from '../helpers/proc';
@@ -101,7 +100,16 @@ function openStream(path: string, body: unknown, signal: AbortSignal, onEvent: (
 }
 
 describe('threads.create', () => {
-  it('explain with an anchor: selection page, section and ±300 chars of context reach the task; quoteHash = sha256(N1(quote))', async () => {
+  it('distinguishes scientific values in new selection hashes', () => {
+    expect(quoteHash('10³ Hz')).not.toBe(quoteHash('103 Hz'));
+  });
+  it('keeps a question containing 103 even when an older thread hashed its 10³ selection as 103', async () => {
+    const a = accepted((await post(`/papers/${SEED_PAPER_ID}/threads`, { kind: 'explain', text: '10³ Hz', question: '103 Hz', clientRequestId: uuid() })).events);
+    s.deps.sqlite.prepare('UPDATE threads SET quoteHash=? WHERE id=?').run(createHash('sha256').update('103 Hz').digest('hex'), a.threadId);
+    await post(`/threads/${a.threadId}/messages`, { text: 'Next?', clientRequestId: uuid() });
+    expect(taskText(llm.requests.at(-1)!)).toContain('<turn role="user" trust="user">103 Hz</turn>');
+  });
+  it('explain with an anchor: selection page, section and ±300 chars of context reach the task; the selection supplies quoteHash', async () => {
     const exact = 'The data association uses a fixed threshold of 0.5 m and a robust kernel.';
     const page = (q<{ page: number }>(`SELECT page FROM page_texts WHERE paperId = ? AND text LIKE ?`, SEED_PAPER_ID, '%fixed threshold%')[0]!).page;
     const r = await post(`/papers/${SEED_PAPER_ID}/threads`, { kind: 'explain', anchor: { kind: 'text', quote: { exact }, rects: [{ page, x: 0.1, y: 0.1, w: 0.5, h: 0.02 }] }, question: '왜 0.5 m?', clientRequestId: uuid() });
@@ -113,7 +121,7 @@ describe('threads.create', () => {
     expect(t).toContain('<question trust="user">왜 0.5 m?</question>');
     const a = accepted(r.events);
     const th = q<{ quoteHash: string; title: string }>(`SELECT quoteHash, title FROM threads WHERE id = ?`, a.threadId)[0]!;
-    expect(th.quoteHash).toBe(createHash('sha256').update(normalizeN1(exact).text).digest('hex'));
+    expect(th.quoteHash).toBe(createHash('sha256').update(exact).digest('hex'));
     expect(th.title).toBe('왜 0.5 m?');
     // the explain answer's quotes were matched starting at the selection's page (all verbatim on the seed)
     const done = r.events.at(-1)! as Extract<SseEvent, { event: 'run.done' }>;

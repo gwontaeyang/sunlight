@@ -13,8 +13,8 @@ if (!backup) {
 try {
   assertStartupPaths();
   const paths = dataPaths(resolveDataDir());
-  const r = restoreBackup(paths, resolve(backup));
-  console.log(`restored ${backup} -> ${paths.dbFile}\nprevious DB files moved to ${r.movedTo}`);
+  const r = await restoreBackup(paths, resolve(backup));
+  console.log(`restored ${backup} -> ${paths.dbFile}\nprevious DB and papers moved to ${r.movedTo}`);
 } catch (e) {
   console.error(`db:restore failed: ${(e as Error).message}`);
   process.exit(1);

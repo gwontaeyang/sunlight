@@ -1,33 +1,10 @@
-// N1 / N2 normalisation (PLAN 5.3, redesigned after review M1). Owner C. Public signatures change only through
-// the supervisor.
+// N1 confirms a quotation. Use canonical NFC plus an explicit allowlist of PDF typography;
+// superscripts, subscripts, mathematical alphabets, minus signs and primes carry meaning.
+// N2 locates approximate candidates only. It keeps the broader NFKC/shape folding.
 //
-// N1 (used for `verbatim`): NFKC → remove soft hyphen → unify quote and dash shapes → every whitespace run becomes
-// ONE space (word boundaries are kept: `nowhere` ≠ `now here`) → the whitespace after a PDF line-end hyphen
-// (`-` + optional spaces/tabs + newline + the next line's indentation) is removed, so `asso-\nciation` becomes
-// `asso-ciation` with that hyphen marked optional by lineEndHyphenFlags(). Case and in-line hyphens are kept.
-// Where a space may be missing on one side only (matchQuote's word-boundary rule) is decided by the matcher,
-// not here. The result carries an index map back to the original string so a match in normalised space becomes
-// a UTF-16 [start, end) range in the original text (1:N and N:1 safe; a collapsed space maps to its whole run).
-// N2 (used only for `fuzzy`): N1 + remove every hyphen and space + lower case.
-//
-// NFKC and the index map (review M12): the original is cut into "normalisation chunks" such that
-// NFKC(whole string) === concat(NFKC(chunk)). Every output unit maps to the [start, end) of its chunk.
-// Chunk rule:
-//   - a combining mark (\p{M}) always stays in the chunk of the code point before it (canonical reordering
-//     and composition happen among a starter and its marks);
-//   - a code point below U+0300 always starts a new chunk (no canonical composition has a second element
-//     below U+0300 and their NFKC forms start with a starter);
-//   - a code point whose NFKC form starts with a mark (U+FF9E/FF9F → U+3099/309A) joins too: marks that follow
-//     it can still reorder/compose with the starter before it;
-//   - any other code point starts a new chunk only if NFKC(chunk + cp) === NFKC(chunk) + NFKC(cp); otherwise
-//     it joins the chunk. This keeps Hangul Jamo (L+V(+T) → syllable, LV syllable + T), halfwidth kana with
-//     a halfwidth voiced mark (U+FF9E/FF9F → U+3099/309A) and similar non-mark compositions in one chunk.
-// A match may only start at the first unit of a chunk and end at the last unit of one (isChunkStart /
-// isChunkEnd): `f` never matches half of `ﬁ`.
-// The equality NFKC(whole) === concat(NFKC(chunks)) is checked by normalize.test.ts on a fixed corpus and on
-// seeded random strings (Latin + marks of mixed combining classes, Jamo, Hangul syllables, halfwidth kana,
-// ligatures, fullwidth forms, surrogate pairs). Known difference only in N2: lower-casing is per code point,
-// so the context-dependent Greek final sigma (Σ → ς at word end) becomes σ (N2 is never used for `verbatim`).
+// Each output unit points to its original UTF-16 chunk. Combining marks, Hangul Jamo,
+// and other compositions stay together. A match may not cut through a chunk (e.g. half of ﬁ).
+// The cross-chunk pass collapses whitespace and handles PDF line-end hyphenation.
 
 export interface Normalized {
   /** Normalised text. */
@@ -42,29 +19,33 @@ const SINGLE_QUOTES = /[‘’‚‛′`´]/g;
 const DOUBLE_QUOTES = /[“”„‟″«»]/g;
 const DASHES = /[‐‑‒–—―−﹘﹣－]/g;
 const SOFT_HYPHEN = '­';
-const WHITESPACE = /\s/u;
 const MARK = /\p{M}/u;
 
-function shapeFold(s: string): string {
+const LIGATURES: Record<string, string> = { 'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬃ': 'ffi', 'ﬄ': 'ffl' };
+
+function exactTypography(s: string): string {
+  return s.replace(/[ﬀ-ﬄ]/gu, (c) => LIGATURES[c]!)
+    .replace(/[‘’]/gu, "'").replace(/[“”]/gu, '"').replace(/[‐‑]/gu, '-');
+}
+
+function searchTypography(s: string): string {
   return s.replace(SINGLE_QUOTES, "'").replace(DOUBLE_QUOTES, '"').replace(DASHES, '-');
 }
 
-export interface NfkcChunk {
-  /** [start, end) in the original string. */
+interface NormalizationChunk {
   start: number;
   end: number;
-  /** NFKC of original.slice(start, end). */
-  nfkc: string;
+  text: string;
 }
 
-/** Splits `original` into chunks whose NFKC forms concatenate to NFKC(original) (see the header). */
-export function nfkcChunks(original: string): NfkcChunk[] {
-  const chunks: NfkcChunk[] = [];
+/** No canonical composition has a second element below U+0300. For everything else test the chunk boundary. */
+function normalizationChunks(original: string, form: 'NFC' | 'NFKC'): NormalizationChunk[] {
+  const chunks: NormalizationChunk[] = [];
   let chunkStart = 0;
   let chunkRaw = '';
-  let chunkNfkc: string | null = null; // cached NFKC of chunkRaw (null = stale)
+  let normalized: string | null = null; // cached normalized form of chunkRaw (null = stale)
   const close = (end: number) => {
-    if (chunkRaw) chunks.push({ start: chunkStart, end, nfkc: chunkNfkc ?? chunkRaw.normalize('NFKC') });
+    if (chunkRaw) chunks.push({ start: chunkStart, end, text: normalized ?? chunkRaw.normalize(form) });
   };
   let i = 0;
   for (const cp of original) {
@@ -73,24 +54,24 @@ export function nfkcChunks(original: string): NfkcChunk[] {
     if (chunkRaw) {
       if (MARK.test(cp)) join = true;
       else if (code >= 0x300) {
-        const own = cp.normalize('NFKC');
-        // NFKC starting with a mark (e.g. U+FF9F → U+309A): later marks may still compose with the chunk.
+        const own = cp.normalize(form);
+        // Normalized form starting with a mark (e.g. U+FF9F → U+309A): later marks may still compose with the chunk.
         if (MARK.test(String.fromCodePoint(own.codePointAt(0) ?? 0x20))) join = true;
         else {
-          const before = chunkNfkc ?? chunkRaw.normalize('NFKC');
-          chunkNfkc = before;
-          join = (chunkRaw + cp).normalize('NFKC') !== before + own;
+          const before = normalized ?? chunkRaw.normalize(form);
+          normalized = before;
+          join = (chunkRaw + cp).normalize(form) !== before + own;
         }
       }
     }
     if (join) {
       chunkRaw += cp;
-      chunkNfkc = null;
+      normalized = null;
     } else {
       close(i);
       chunkStart = i;
       chunkRaw = cp;
-      chunkNfkc = null;
+      normalized = null;
     }
     i += cp.length;
   }
@@ -98,20 +79,22 @@ export function nfkcChunks(original: string): NfkcChunk[] {
   return chunks;
 }
 
-/** Per-chunk fold before the cross-chunk pass: shape fold, drop soft hyphens, any whitespace → ' '. */
-function chunkFold(nfkc: string): string {
-  let out = '';
-  for (const ch of shapeFold(nfkc)) out += WHITESPACE.test(ch) ? ' ' : ch;
-  return out;
+export interface NfkcChunk { start: number; end: number; nfkc: string }
+
+/** Original NFKC chunk API (used for candidate searches and index-map diagnostics). */
+export function nfkcChunks(original: string): NfkcChunk[] {
+  return normalizationChunks(original, 'NFKC').map(({ start, end, text }) => ({ start, end, nfkc: text }));
 }
 
-/**
- * N1 fold of an already NFKC-normalised string, without index map (reference for tests): shape fold, drop soft
- * hyphens, elide the whitespace after a line-end hyphen, collapse every whitespace run to one space.
- */
-export function n1Fold(nfkc: string): string {
-  const elided = nfkc.replace(LINE_END_HYPHEN_WS, '$1').replace(SOFT_LINE_END_WS, '');
-  return shapeFold(elided).split(SOFT_HYPHEN).join('').replace(/\s+/gu, ' ');
+/** Existing thread identities predate the stricter evidence policy. This value never confirms a citation. */
+export function legacyQuoteIdentity(original: string): string {
+  return normalizePDF(original, 'NFKC', searchTypography).text;
+}
+
+/** Reference text-only fold after canonical normalization. */
+export function n1Fold(nfc: string): string {
+  const elided = nfc.replace(LINE_END_HYPHEN_WS, '$1').replace(SOFT_LINE_END_WS, '');
+  return exactTypography(elided).split(SOFT_HYPHEN).join('').replace(/\s+/gu, ' ');
 }
 /** Line-end hyphen + spaces/tabs + newline (LF or CRLF) + any whitespace: the whitespace part is elided by N1. */
 const LINE_END_HYPHEN_WS = /([-‐])[ \t]*\r?\n\s*/gu;
@@ -130,11 +113,15 @@ function isLineEndAfter(original: string, index: number): boolean {
 
 /** N1 normalisation with an index map to the original string. */
 export function normalizeN1(original: string): Normalized {
+  return normalizePDF(original, 'NFC', exactTypography);
+}
+
+function normalizePDF(original: string, form: 'NFC' | 'NFKC', fold: (s: string) => string): Normalized {
   const units: string[] = [];
   const starts: number[] = [];
   const ends: number[] = [];
-  for (const c of nfkcChunks(original)) {
-    const folded = chunkFold(c.nfkc);
+  for (const c of normalizationChunks(original, form)) {
+    const folded = fold(c.text).replace(/\s/gu, ' ');
     for (let k = 0; k < folded.length; k++) {
       units.push(folded[k]!);
       starts.push(c.start);
@@ -179,9 +166,9 @@ export function isChunkEnd(n: Normalized, k: number): boolean {
   return k <= 0 || k >= n.text.length || n.start[k] !== n.start[k - 1];
 }
 
-/** N2 = N1 + remove all hyphens and spaces + lower case. Used only for `fuzzy` (never for `verbatim`). */
+/** Broad search normalization with original offsets, used only for fuzzy matches. */
 export function normalizeN2(original: string): Normalized {
-  const n = normalizeN1(original);
+  const n = normalizePDF(original, 'NFKC', searchTypography);
   const outChars: string[] = [];
   const starts: number[] = [];
   const ends: number[] = [];
@@ -215,13 +202,16 @@ export function isLineEndHyphenAt(original: string, index: number): boolean {
 }
 
 /**
- * For each unit of the N1 text of `original`: 1 if it is a line-end hyphen of the original (matchQuote treats it
+ * For each unit of the N1 text of `original`: 1 if it is a discretionary line-end hyphen between word fragments (matchQuote treats it
  * as optional, so `asso-\nciation` matches both `asso-ciation` and `association`, also inside one quote).
  */
 export function lineEndHyphenFlags(original: string, n: Normalized): Uint8Array {
   const flags = new Uint8Array(n.text.length);
   for (let k = 0; k < n.text.length; k++) {
-    if (n.text[k] === '-' && n.end[k]! - n.start[k]! === 1 && isLineEndHyphenAt(original, n.start[k]!)) flags[k] = 1;
+    if (n.text[k] !== '-' || n.end[k]! - n.start[k]! !== 1 || !isLineEndHyphenAt(original, n.start[k]!)) continue;
+    // A dash at the end of an equation or between digits may be subtraction.
+    // Only mark a hard hyphen discretionary between alphabetic word fragments.
+    if (k >= 2 && /^[a-z]{2}$/i.test(n.text.slice(k - 2, k)) && /^[a-z]{2}$/i.test(n.text.slice(k + 1, k + 3))) flags[k] = 1;
   }
   return flags;
 }

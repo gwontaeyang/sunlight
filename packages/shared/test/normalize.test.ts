@@ -13,8 +13,8 @@ import {
   toOriginalRange,
 } from '../src/anchor/normalize';
 
-/** Reference N1 = fold(NFKC(whole string)) — what the chunked implementation must equal. */
-const referenceN1 = (s: string) => n1Fold(s.normalize('NFKC'));
+/** Reference N1 = fold(NFC(whole string)) — what the chunked implementation must equal. */
+const referenceN1 = (s: string) => n1Fold(s.normalize('NFC'));
 
 describe('normalizeN1', () => {
   it('collapses every whitespace run to one space (word boundaries stay), keeps case and in-line hyphens', () => {
@@ -24,10 +24,10 @@ describe('normalizeN1', () => {
     expect(toOriginalRange(n, 1, 2)).toEqual({ start: 1, end: 5 }); // the collapsed space maps to its whole run
     expect(n1('The robot is nowhere.')).not.toBe(n1('The robot is now here.'));
   });
-  it('removes soft hyphens and unifies quotes and dashes', () => {
-    expect(n1('co­operate “x” ‘y’ a–b c—d e−f')).toBe('cooperate "x" \'y\' a-b c-d e-f');
+  it('removes soft hyphens and folds only allowlisted typographic quotes and hyphens', () => {
+    expect(n1('co­operate “x” ‘y’ a–b c—d e−f x′ y″ i‐j k‑m')).toBe('cooperate "x" \'y\' a–b c—d e−f x′ y″ i-j k-m');
   });
-  it('NFKC expands ligatures with a 1:N index map', () => {
+  it('the typography allowlist expands ligatures with a 1:N index map', () => {
     const n = normalizeN1('aﬁb'); // a ﬁ b
     expect(n.text).toBe('afib');
     expect(toOriginalRange(n, 1, 3)).toEqual({ start: 1, end: 2 });
@@ -42,7 +42,7 @@ describe('normalizeN1', () => {
     expect(toOriginalRange(n, 1, 2)).toEqual({ start: 1, end: 3 });
     expect(toOriginalRange(n, 2, 3)).toEqual({ start: 3, end: 4 });
   });
-  it('reorders and composes several marks of different combining classes like whole-string NFKC', () => {
+  it('reorders and composes several marks of different combining classes like whole-string NFC', () => {
     // e + circumflex (ccc 230) + dot below (ccc 220) → ệ ; a + dot below + circumflex → ậ
     for (const s of ['ệ', 'ậ', 'q̣̂x', 'ớ']) {
       expect(normalizeN1(s).text).toBe(referenceN1(s));
@@ -51,26 +51,27 @@ describe('normalizeN1', () => {
     expect(n.text).toBe('xệy');
     expect(toOriginalRange(n, 1, 2)).toEqual({ start: 1, end: 4 });
   });
-  it('fullwidth forms fold to ASCII (1:1 map)', () => {
+  it('fullwidth letters and digits are preserved in N1 and fold only in N2', () => {
     const n = normalizeN1('Ｔｈｅ　ＩＣＰ１２');
-    expect(n.text).toBe('The ICP12');
+    expect(n.text).toBe('Ｔｈｅ ＩＣＰ１２');
+    expect(normalizeN2('Ｔｈｅ　ＩＣＰ１２').text).toBe('theicp12');
     expect(toOriginalRange(n, 4, 7)).toEqual({ start: 4, end: 7 }); // "ICP" after the ideographic space
   });
   it('surrogate pairs map to both UTF-16 units of the source code point', () => {
     const s = 'a𝐱b😀c'; // U+1D431 MATHEMATICAL BOLD SMALL X (NFKC → x), U+1F600 (no decomposition)
     const n = normalizeN1(s);
-    expect(n.text).toBe('axb😀c');
+    expect(n.text).toBe(s);
     expect(toOriginalRange(n, 1, 2)).toEqual({ start: 1, end: 3 });
-    expect(toOriginalRange(n, 3, 5)).toEqual({ start: 4, end: 6 });
-    expect(s.slice(toOriginalRange(n, 3, 5).start, toOriginalRange(n, 3, 5).end)).toBe('😀');
-    expect(toOriginalRange(n, 5, 6)).toEqual({ start: 6, end: 7 });
+    expect(toOriginalRange(n, 4, 6)).toEqual({ start: 4, end: 6 });
+    expect(s.slice(toOriginalRange(n, 4, 6).start, toOriginalRange(n, 4, 6).end)).toBe('😀');
+    expect(toOriginalRange(n, 6, 7)).toEqual({ start: 6, end: 7 });
   });
   it('Hangul syllables stay 1:1', () => {
     const n = normalizeN1('정합 방법');
     expect(n.text).toBe('정합 방법');
     expect(toOriginalRange(n, 3, 5)).toEqual({ start: 3, end: 5 });
   });
-  it('Hangul conjoining Jamo compose like whole-string NFKC (L+V, L+V+T, LV syllable + T)', () => {
+  it('Hangul conjoining Jamo compose like whole-string NFC (L+V, L+V+T, LV syllable + T)', () => {
     const lv = '가'; // ᄀ + ᅡ → 가
     const lvt = '각'; // → 각
     const syllablePlusT = '각'; // 가 + ᆨ → 각
@@ -84,13 +85,15 @@ describe('normalizeN1', () => {
     // Compatibility Jamo (U+3131…) are not conjoining: NFKC maps them to conjoining Jamo that do compose.
     for (const s of ['ㄱㅏ', '가ㄱ', '한글']) expect(normalizeN1(s).text).toBe(referenceN1(s));
   });
-  it('halfwidth katakana with a halfwidth voiced mark composes (non-mark composition)', () => {
+  it('halfwidth katakana keeps its exact spelling, while N2 composes its halfwidth voiced mark', () => {
     const s = 'ｶﾞｷﾞ'; // → ガギ
     expect(normalizeN1(s).text).toBe(referenceN1(s));
-    expect(normalizeN1(s).text).toBe('ガギ');
-    expect(toOriginalRange(normalizeN1(s), 0, 1)).toEqual({ start: 0, end: 2 });
+    expect(normalizeN1(s).text).toBe(s);
+    expect(normalizeN2(s).text).toBe('ガギ');
+    expect(toOriginalRange(normalizeN1(s), 0, 1)).toEqual({ start: 0, end: 1 });
+    expect(toOriginalRange(normalizeN2(s), 0, 1)).toEqual({ start: 0, end: 2 });
   });
-  it('chunks concatenate to whole-string NFKC on a fixed corpus', () => {
+  it('N1 chunks agree with whole-string NFC on a fixed corpus', () => {
     const corpus = [
       'The data asso-\nciation uses a robust kernel.',
       'Ångström Å Å ﬀ ﬃ ½ ² ㎏ ㍿ ℃ Ⅻ',
@@ -105,7 +108,7 @@ describe('normalizeN1', () => {
     ];
     for (const s of corpus) expect(normalizeN1(s).text, JSON.stringify(s)).toBe(referenceN1(s));
   });
-  it('chunks concatenate to whole-string NFKC on seeded random strings', () => {
+  it('N1 chunks agree with whole-string NFC on seeded random strings', () => {
     const pool = [
       ...'abeoqAEO -\n',
       '̀', '́', '̂', '̈', '̣', '̧', '̛', 'ͅ', '̃', // marks, mixed ccc

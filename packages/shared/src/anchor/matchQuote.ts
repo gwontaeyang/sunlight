@@ -2,7 +2,7 @@
 // copied). Owner C. Signature changes go through the supervisor.
 //
 // 1. N1 exact search, page by page (pages are never concatenated: a quote crossing a page boundary is not
-//    supported). Each PDF line-end hyphen (`-` + optional spaces + `\n`) is optional, independently, so one
+//    supported). A PDF hyphen between two Latin word fragments at a line break (`-` + optional spaces + `\n`) is optional, independently, so one
 //    quote may keep one line-end hyphen (`point-to-\npoint` = `point-to-point`) and drop another
 //    (`asso-\nciation` = `association`).
 //    Word-boundary rule (review M1): N1 keeps one space per whitespace run. A space present on one side only
@@ -12,11 +12,11 @@
 //    boundary too. pdf.js item boundaries are NOT evidence of a word boundary (review N1: items split words too),
 //    so matching uses the page text only — the server (page_texts.text) and the browser (text-layer DOM text,
 //    equal by the parity gate) give the same answer.
-//    A match starts at the first unit of an NFKC chunk and ends at the last unit of one (`f` never matches
+//    A match starts at the first unit of a canonical/typographic chunk and ends at the last unit of one (`f` never matches
 //    half of `ﬁ`), and the original span is re-verified against the quote before it is returned.
 // 2. One N1 hit in the searched pages → `verbatim`. Several → prefix/suffix (N1, same rules) filter; one
 //    left → `verbatim`, otherwise `ambiguous` with `candidates` (no position).
-// 3. No N1 hit and N1 length ≥ 12 → N2 (N1 + no hyphens/spaces + lower case) via a bit-parallel search on the N2
+// 3. No N1 hit and N1 length ≥ 12 → N2 (broad compatibility search + no hyphens/spaces + lower case) via a bit-parallel search on the N2
 //    page text: maxErrors = min(32, ceil(len × 0.2)), score = 1 − errors/len, accepted when ≥ 0.8 → `fuzzy` with
 //    the best location. An exact N2 hit (errors 0) gets score 1 − lev(N1 quote, N1 page span)/len, clamped to
 //    [0.8, 0.99], so `non-linear` vs `nonlinear` is fuzzy with a score < 1. `fuzzy` never counts as verbatim.

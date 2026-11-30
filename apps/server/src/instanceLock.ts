@@ -4,10 +4,12 @@
 // (marking its running rows `interrupted`, emptying tmp/) or restore a DB that is in use.
 // The server holds it until exit; `npm run db:restore` takes the same lock.
 //
-// Mechanism (no dependency): the lock file is created atomically with its content (write a private temp file,
-// then link() it to the lock path — link fails with EEXIST when the lock exists). A lock whose holder is gone
-// (pid dead, or pid reused: /proc start time differs) is taken over by rename(), which only one contender wins.
-import { linkSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+// A persistent SQLite file supplies the OS lock. Its name stays outside the data directory so the same
+// lock also covers a snapshot restore's two directory renames. Never unlink the guard, even after release:
+// another process may already have its inode open. The JSON marker is for diagnostics and old installations.
+import Database from 'better-sqlite3';
+import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 
 export type LockRole = 'server' | 'restore';
 export interface LockInfo {
@@ -45,8 +47,9 @@ export function processStartTime(pid: number): string | null {
 export function isHolderAlive(info: LockInfo): boolean {
   try {
     process.kill(info.pid, 0);
-  } catch {
-    return false;
+  } catch (error) {
+    // EPERM means a process can exist but cannot be signalled. Only ESRCH proves it is gone.
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
   }
   const now = processStartTime(info.pid);
   if (now === null || info.startTime === null) return true;
@@ -57,8 +60,9 @@ function readLock(lockFile: string): { raw: string; info: LockInfo | null } | nu
   let raw: string;
   try {
     raw = readFileSync(lockFile, 'utf8');
-  } catch {
-    return null;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
   }
   try {
     const v = JSON.parse(raw) as LockInfo;
@@ -73,7 +77,7 @@ export interface InstanceLock {
   file: string;
   info: LockInfo;
   /** Removes the lock only while it is still ours. Safe to call twice. */
-  release(): void;
+  release(markerFile?: string, removeEmptyRunDir?: boolean): void;
 }
 
 export interface AcquireOptions {
@@ -87,47 +91,61 @@ export function acquireInstanceLock(lockFile: string, role: LockRole, opts: Acqu
   const isAlive = opts.isAlive ?? isHolderAlive;
   const info: LockInfo = { pid, startTime: processStartTime(pid), role, acquiredAt: opts.now ?? Date.now() };
   const mine = JSON.stringify(info);
-  const tmp = `${lockFile}.${pid}.${process.hrtime.bigint()}.tmp`;
-  writeFileSync(tmp, mine, { mode: 0o600, flag: 'wx' }); // a new file (never into an existing one), then linked
+  const runDir = dirname(lockFile);
+  const dataDir = dirname(runDir);
+  const guardFile = basename(runDir) === 'run'
+    ? join(dirname(dataDir), `.${basename(dataDir)}.instance-guard.sqlite`)
+    : `${lockFile}.guard.sqlite`;
+  mkdirSync(dirname(guardFile), { recursive: true, mode: 0o700 });
   try {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        linkSync(tmp, lockFile); // atomic create-with-content; EEXIST when held
-        return { file: lockFile, info, release: () => releaseIfOurs(lockFile, mine) };
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-      }
-      const existing = readLock(lockFile);
-      if (existing === null) continue; // vanished between link and read: retry
-      if (existing.info && isAlive(existing.info)) throw new InstanceLockError(existing.info, lockFile);
-      // Stale: move it aside. Only one contender wins the rename; the loser retries and meets the winner's lock.
-      const aside = `${lockFile}.stale.${pid}.${process.hrtime.bigint()}`;
-      try {
-        renameSync(lockFile, aside);
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        throw e;
-      }
-      const moved = readLock(aside);
-      if (moved && moved.raw !== existing.raw) {
-        // We moved a lock that another process created after our read: put it back and give up.
-        try {
-          linkSync(aside, lockFile);
-        } catch {
-          /* a newer lock exists already */
-        }
-        rmSync(aside, { force: true });
-        throw new InstanceLockError(moved.info, lockFile);
-      }
-      rmSync(aside, { force: true });
-    }
-    throw new InstanceLockError(null, lockFile);
-  } finally {
-    rmSync(tmp, { force: true });
+    closeSync(openSync(guardFile, 'wx', 0o600));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
   }
-}
-
-function releaseIfOurs(lockFile: string, mine: string): void {
-  const cur = readLock(lockFile);
-  if (cur && cur.raw === mine) rmSync(lockFile, { force: true });
+  const st = lstatSync(guardFile);
+  if (!st.isFile() || st.nlink !== 1 || (process.getuid && (st.uid !== process.getuid() || (st.mode & 0o077) !== 0))) {
+    throw new Error('instance guard must be a private regular file');
+  }
+  const guard = new Database(guardFile, { timeout: 0, fileMustExist: true });
+  try {
+    try {
+      // The guard stores no rows; keep the transaction journal in memory so only one fixed inode is needed.
+      guard.pragma('journal_mode = MEMORY');
+      guard.exec('BEGIN IMMEDIATE');
+    } catch (error) {
+      if ((error as { code?: string }).code === 'SQLITE_BUSY') throw new InstanceLockError(readLock(lockFile)?.info ?? null, lockFile);
+      throw error;
+    }
+    // Honour a live marker from versions that did not take the SQLite lock. Only the OS lock owner
+    // can replace a stale marker; no contender can enter while this owner or its release is active.
+    mkdirSync(runDir, { recursive: true, mode: 0o700 });
+    const existing = readLock(lockFile);
+    if (existing?.info && isAlive(existing.info)) throw new InstanceLockError(existing.info, lockFile);
+    const tmp = `${lockFile}.${pid}.${process.hrtime.bigint()}.tmp`;
+    try {
+      writeFileSync(tmp, mine, { mode: 0o600, flag: 'wx' });
+      renameSync(tmp, lockFile);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+    return {
+      file: lockFile, info,
+      release(markerFile = lockFile, removeEmptyRunDir = false) {
+        if (!guard.open) return;
+        try {
+          if (readLock(markerFile)?.raw === mine) rmSync(markerFile);
+          if (removeEmptyRunDir) {
+            try { rmdirSync(dirname(markerFile)); } catch (e) {
+              if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+            }
+          }
+        } finally {
+          guard.close(); // also released by the OS after a crash
+        }
+      },
+    };
+  } catch (error) {
+    guard.close();
+    throw error;
+  }
 }

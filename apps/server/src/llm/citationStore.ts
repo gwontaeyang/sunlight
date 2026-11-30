@@ -9,14 +9,14 @@ import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 import type { Citation, CitationOwnerType } from '@study-paper/shared/contracts/domain';
 import { eqNumberKey, isPdfOnlyUpload, UncheckedReason } from '@study-paper/shared/contracts/domain';
 import type { Db } from '../db/client';
-import { citations as citationsTable, equations, glossaryTerms, messages, pageTexts, paperCardItems, paperCards, papers, sections, threads } from '../db/schema';
+import { citations as citationsTable, equations, explainBacks, glossaryTerms, messages, pageTexts, paperCardItems, paperCards, papers, reviewCards, sections, threads } from '../db/schema';
 import { candidateFields, equationFields, equationRowsByKey, type EquationIndexRow, type GroundingPages } from './citations';
 import type { RunTx } from './runContract';
 
 type Reader = Db | RunTx;
 
 /** The paper an owner belongs to (for eqCandidates); null when the owner row is gone. */
-function ownerPaperId(db: Reader, ownerType: CitationOwnerType, ownerId: string): string | null {
+export function ownerPaperId(db: Reader, ownerType: CitationOwnerType, ownerId: string): string | null {
   if (ownerType === 'message') {
     const r = db.select({ paperId: threads.paperId }).from(messages).innerJoin(threads, eq(threads.id, messages.threadId)).where(eq(messages.id, ownerId)).get();
     return r?.paperId ?? null;
@@ -26,7 +26,8 @@ function ownerPaperId(db: Reader, ownerType: CitationOwnerType, ownerId: string)
     return r?.paperId ?? null;
   }
   if (ownerType === 'glossary_term') return db.select({ paperId: glossaryTerms.paperId }).from(glossaryTerms).where(eq(glossaryTerms.id, ownerId)).get()?.paperId ?? null;
-  return null;
+  if (ownerType === 'review_card') return db.select({ paperId: reviewCards.paperId }).from(reviewCards).where(eq(reviewCards.id, ownerId)).get()?.paperId ?? null;
+  return db.select({ paperId: explainBacks.paperId }).from(explainBacks).where(eq(explainBacks.id, ownerId)).get()?.paperId ?? null;
 }
 
 export function groundingPages(db: Reader, paperId: string): GroundingPages {

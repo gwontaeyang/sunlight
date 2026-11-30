@@ -55,5 +55,5 @@ export function itemRect(page: number, item: PdfTextItemLike, viewport: Viewport
 }
 
 /** pdf.js getTextContent options used everywhere. disableNormalization keeps the raw glyph text so the
- * server text equals the browser text-layer DOM text (S0 spike 2); N1 handles ligatures/NFKC at match time. */
+ * server text equals the browser text-layer DOM text (S0 spike 2); N1 handles canonical normalization and typographic ligatures at match time. */
 export const TEXT_CONTENT_OPTIONS = { disableNormalization: true, includeMarkedContent: false } as const;

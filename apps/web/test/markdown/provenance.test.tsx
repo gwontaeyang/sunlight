@@ -14,7 +14,7 @@ import formsMd from '../../../../packages/shared/fixtures/mock-outputs/adversari
 afterEach(cleanup);
 
 /** The paper: one page, with the sentence the review used and a ligature. */
-const PAGES = [{ page: 1, text: 'Intro.\nIn our tests the robot is now here and it stays.\nThe robot is nowhere else.\nA ﬁne result.\n' }];
+const PAGES = [{ page: 1, text: 'Intro.\nIn our tests the robot is now here and it stays.\nThe robot is nowhere else.\nA ﬁne result.\nThe recorder sampled at 10³ Hz.\n' }];
 
 function run(raw: string) {
   const parsed = parseAnswer(raw, { final: true });
@@ -132,7 +132,13 @@ describe('B1: badges and chips only from parser-issued nodes, tied to their bloc
   });
 });
 
-describe('M1 through stats and DOM: word boundaries and NFKC chunks', () => {
+describe('M1 through stats and DOM: word boundaries and typography', () => {
+  it('a flat digit substituted for an exponent yields no grounded badge or exact chip', () => {
+    const { citations, stats, container } = run('A <q>The recorder sampled at 103 Hz.</q> [[P]]\n\nB <q>The recorder sampled at 10³ Hz.</q> [[P]]');
+    expect(citations.map((c) => c.status)).toEqual(['fuzzy', 'verbatim']);
+    expect(stats.blocks).toMatchObject({ p: 1, pUnverified: 1 });
+    expectAgreement(stats, container);
+  });
   it('"now here" vs a PDF "nowhere", and "f" vs "ﬁ", are not evidence', () => {
     const { citations, stats, container } = run('A <q>The robot is now here else.</q> [[P]]\n\nB <q>A f</q> [[P]]\n\nC <q>A fine result.</q> [[P]]');
     expect(citations.map((c) => c.status)).toEqual(['fuzzy', 'not_found', 'verbatim']);

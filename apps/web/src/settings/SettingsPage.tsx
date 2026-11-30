@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'wouter';
-import { api } from '../api/client';
+import { api, ApiError } from '../api/client';
 import type { UserSettings } from '@study-paper/shared/contracts/api';
 import { ThemeSwitch } from '../ui/theme';
 
@@ -45,8 +45,10 @@ export function SettingsPage() {
     try {
       setStatus(await fn());
       await Promise.all([query.invalidateQueries({ queryKey: ['settings'] }), query.invalidateQueries({ queryKey: ['usage'] })]);
-    } catch {
-      setStatus('저장하거나 확인하지 못했습니다. 설정과 서버 연결을 확인하세요.');
+    } catch (error) {
+      setStatus(error instanceof ApiError && error.code === 'credential_storage_unavailable'
+        ? 'API 키 저장소의 비공개 권한을 확인할 수 없습니다. Windows에서 키 폴더의 접근 권한을 확인하세요.'
+        : '저장하거나 확인하지 못했습니다. 설정과 서버 연결을 확인하세요.');
     } finally {
       setPending({});
       setBusy(false);

@@ -27,7 +27,7 @@ import type { CreateThreadRequest, MessageDto, PostMessageRequest, ThreadDto } f
 import { AnchorSchema, MessageStatsSchema, type Anchor, type ThreadKind } from '@study-paper/shared/contracts/domain';
 import { Effort, supportsDeep, TASK_SPECS, TaskId } from '@study-paper/shared/contracts/tasks';
 import { matchQuote } from '@study-paper/shared/anchor/matchQuote';
-import { normalizeN1 } from '@study-paper/shared/anchor/normalize';
+import { legacyQuoteIdentity, n1 } from '@study-paper/shared/anchor/normalize';
 import { inspectPng } from '@study-paper/shared/image/png';
 import { storeCapture, type StoredCapture } from '../captures';
 import { equations, figures, files, glossaryTerms, llmCalls, messages, pageTexts, papers, sections, threads } from '../db/schema';
@@ -81,8 +81,9 @@ function effortOf(deps: AppDeps, runId: string): MessageDto['effort'] {
   return parsed.success ? parsed.data : null;
 }
 
-/** sha256 of the N1-normalised quote (PLAN 2.5: same selection → same hash). */
-export const quoteHash = (quote: string) => createHash('sha256').update(normalizeN1(quote).text).digest('hex');
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+/** Canonical quote identity for new threads. */
+export const quoteHash = (quote: string) => sha256(n1(quote));
 
 const oneLine = (s: string, max: number) => s.replace(/\s+/g, ' ').trim().slice(0, max);
 
@@ -296,13 +297,18 @@ function fixedTitle(kind: ThreadKind, eqNumber: string | null): string {
 
 /**
  * The first turn of this thread was made without a question: threads.create stored `question ?? selection ?? title`
- * as its user message, so a question-less one is the selection (same quoteHash) or the fixed label. Compared with
+ * as its user message, so a question-less one is the stored selection or the fixed label. Compared with
  * the label, not with the stored title — a short question is its own title.
  */
 function questionlessFirstTurn(db: Tx | AppDeps['db'], thread: typeof threads.$inferSelect, userText: string): boolean {
   const first = FIRST_TASK[thread.kind as ThreadKind];
   if (first === 'chat' || first === 'translate_selection') return false; // chat: always a question; translate: none, no history
-  if (thread.quoteHash !== null && quoteHash(userText) === thread.quoteHash) return true;
+  if (thread.quoteHash !== null) {
+    const selection = parseAnchor(thread.anchorJson)?.quote?.exact;
+    if (selection !== undefined) return userText === selection;
+    // Pre-anchor history only has the original hash. It cannot ground an answer.
+    if (sha256(legacyQuoteIdentity(userText)) === thread.quoteHash) return true;
+  }
   const eqNumber = thread.equationId ? (db.select({ number: equations.number }).from(equations).where(eq(equations.id, thread.equationId)).get()?.number ?? null) : null;
   return userText === fixedTitle(thread.kind as ThreadKind, eqNumber);
 }

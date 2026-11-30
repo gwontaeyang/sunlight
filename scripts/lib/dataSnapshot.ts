@@ -12,7 +12,8 @@
 //   directory (0700) that is removed in `finally` (and, through installSignalCleanup, on process.exit).
 // - The live DB is opened read-only; the -wal/-shm such a connection leaves behind are removed when they did not exist
 //   before (the lock guarantees no other connection).
-// - restore: verify a writable staging copy first, then rename live → aside (never deleted), then staging → live. A
+// - restore: verify a writable staging copy, reconcile BYOK charges and the spending cap, then rename live → aside
+//   (never deleted) and staging → live. Only billing records may differ from the verified snapshot. A
 //   failed verify removes only the staging; a failed second rename renames the aside back. Nothing else touches live.
 // - Signals (the CLI, installSignalCleanup): SIGINT / SIGTERM only record the signal. The long steps are synchronous, so
 //   a signal that comes during one is handled when that stretch ends, at the next checkpoint — an event-loop yield
@@ -25,10 +26,12 @@
 //   SP_SNAPSHOT_ALLOW_REAL=1 (exit 2) — only the coordinator's cutover sets it.
 // Errors: SnapshotUsageError (exit 2: usage or precondition, nothing changed) / SnapshotCheckError (exit 1).
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { reconcileRestoreBilling } from '../../apps/server/src/byok/restoreBilling';
 import { openSqlite, type Sqlite } from '../../apps/server/src/db/client';
+import { hasInterruptedRestore } from '../../apps/server/src/db/restore';
 import { DEFAULT_MIGRATIONS_FOLDER, MIGRATIONS_TABLE } from '../../apps/server/src/db/migrate';
 import { acquireInstanceLock, InstanceLockError, type InstanceLock } from '../../apps/server/src/instanceLock';
 import { dataPaths } from '../../apps/server/src/paths';
@@ -350,6 +353,11 @@ function tableCounts(db: Sqlite): Record<string, number> {
 
 // ---------------------------------------------------------------------------------------------------------- lock
 
+/** A DB-only exchange may have moved the last charge ledger into its undo set. */
+function requireCompleteLibrary(data: string): void {
+  if (hasInterruptedRestore(dataPaths(data))) throw new SnapshotUsageError('a database restore was interrupted; restart Sunlight to recover the library first');
+}
+
 interface HeldLock {
   lock: InstanceLock;
   /** The run/ directory did not exist and was made for the lock. */
@@ -358,11 +366,9 @@ interface HeldLock {
 function takeLock(dataDir: string): HeldLock {
   const paths = dataPaths(dataDir);
   const madeRunDir = !existsSync(paths.runDir);
-  if (madeRunDir) mkdirSync(paths.runDir, { mode: 0o700 });
   try {
     return { lock: acquireInstanceLock(paths.lockFile, 'restore'), madeRunDir };
   } catch (e) {
-    if (madeRunDir) rmdirSync(paths.runDir);
     if (e instanceof InstanceLockError) throw new SnapshotUsageError(e.holder ? `${dataDir} is in use by a study_paper ${e.holder.role} (pid ${e.holder.pid}); stop it first` : e.message);
     throw e;
   }
@@ -370,19 +376,7 @@ function takeLock(dataDir: string): HeldLock {
 /** Releases the lock wherever the data directory now is (restore moves it); removes a run/ we made when empty. */
 function dropLock(h: HeldLock, dirNow: string): void {
   const runDir = join(dirNow, 'run');
-  const file = join(runDir, 'instance.lock');
-  try {
-    if (readFileSync(file, 'utf8') === JSON.stringify(h.lock.info)) rmSync(file, { force: true });
-  } catch {
-    /* not there */
-  }
-  if (h.madeRunDir) {
-    try {
-      if (readdirSync(runDir).length === 0) rmdirSync(runDir);
-    } catch {
-      /* gone */
-    }
-  }
+  h.lock.release(join(runDir, 'instance.lock'), h.madeRunDir);
 }
 
 // ---------------------------------------------------------------------------------------------------------- snapshot
@@ -421,6 +415,7 @@ export async function snapshot(o: { data: string; out: string }, se: SnapshotEnv
 
   const held = takeLock(data);
   try {
+    requireCompleteLibrary(data);
     await checkpoint();
     let manifestSha256 = '';
     let tables: Record<string, number> = {};
@@ -713,6 +708,7 @@ export async function restore(o: { snapshot: string; data: string }, se: Snapsho
   let dirNow = data;
   const base: RestoreResult = { ok: false, data, snapshot: snap, aside: null, staging, dataAt: data, verify: null };
   try {
+    requireCompleteLibrary(data);
     // ② writable copy, ③ verify it — any failure or signal up to rename 1 removes the staging; live is untouched
     try {
       try {
@@ -729,6 +725,11 @@ export async function restore(o: { snapshot: string; data: string }, se: Snapsho
       const top = readdirSync(staging).sort();
       if (top.join(',') !== 'db,papers') throw new SnapshotCheckError(`unexpected top-level entries in the snapshot: ${top.join(', ')}; ${data} is unchanged`, { ...base, error: 'unexpected entries' });
       chmodSync(staging, 0o700);
+      try {
+        reconcileRestoreBilling(join(data, DB_REL), join(staging, DB_REL));
+      } catch (error) {
+        throw new SnapshotCheckError(`reconciling BYOK charges failed: ${(error as Error).message}; ${data} is unchanged`, { ...base, error: 'billing reconciliation failed' });
+      }
       // the last checkpoint: from rename 1 on, nothing yields until both renames are done (or the first is undone)
       await checkpoint();
     } catch (e) {
@@ -807,6 +808,7 @@ export async function compare(o: { snapshot: string; data: string }, se: Snapsho
   if (!existsSync(paths.dbFile)) throw new SnapshotUsageError(`${paths.dbFile} does not exist`);
   const held = takeLock(data);
   try {
+    requireCompleteLibrary(data);
     await checkpoint();
     return await withLiveDb(paths.dbFile, (live) =>
       withDbCopy(snapDb, async (s) => {

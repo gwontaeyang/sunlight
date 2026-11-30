@@ -290,7 +290,7 @@ describe('data-snapshot (I6)', () => {
     const e = await expectReject(() => restore({ snapshot: snap, data }, { now: () => NOW }), SnapshotCheckError);
     expect(e.exitCode).toBe(1);
     expect(tree(data)).toEqual(before);
-    expect(readdirSync(join(data, '..')).sort()).toEqual(['data', 'snap']);
+    expect(readdirSync(join(data, '..')).sort()).toEqual(['.data.instance-guard.sqlite', 'data', 'snap']);
   });
 
   it('5b. restore whose second rename throws: the aside is renamed back — live unchanged, no aside, no staging', async () => {
@@ -309,7 +309,7 @@ describe('data-snapshot (I6)', () => {
     expect(calls).toBe(3);
     expect(e.message).toMatch(/put back unchanged/);
     expect(tree(data)).toEqual(before);
-    expect(readdirSync(join(data, '..')).sort()).toEqual(['data', 'snap']);
+    expect(readdirSync(join(data, '..')).sort()).toEqual(['.data.instance-guard.sqlite', 'data', 'snap']);
   });
 
   it('5b′. when the rename back fails too: exit-1 error naming the aside, which holds the data; nothing else touched', async () => {
@@ -387,12 +387,12 @@ describe('data-snapshot (I6)', () => {
         const before = tree(data);
         await expectReject(snapshot({ data, out: snapDirNear(data) }), SnapshotUsageError);
         expect(tree(data)).toEqual(before);
-        expect(parentEntries(data)).toEqual(['data']);
+        expect(parentEntries(data)).toEqual(['.data.instance-guard.sqlite', 'data']);
         // restore and compare take the same lock
         await expectReject(() => restore({ snapshot: TEMPLATE, data }), SnapshotUsageError);
         await expectReject(compare({ snapshot: TEMPLATE, data }), SnapshotUsageError);
         expect(tree(data)).toEqual(before);
-        expect(parentEntries(data)).toEqual(['data']);
+        expect(parentEntries(data)).toEqual(['.data.instance-guard.sqlite', 'data']);
       } finally {
         lock.release();
       }
@@ -408,7 +408,7 @@ describe('data-snapshot (I6)', () => {
       const before = tree(data);
       await expectReject(snapshot({ data, out: snapDirNear(data) }), SnapshotUsageError);
       expect(tree(data)).toEqual(before);
-      expect(parentEntries(data)).toEqual(['data']);
+      expect(parentEntries(data)).toEqual(['.data.instance-guard.sqlite', 'data']);
     }
     // an existing --out
     {

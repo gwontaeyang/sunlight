@@ -1,10 +1,16 @@
-import { chmodSync, copyFileSync, existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { openSqlite, type Sqlite } from '../../src/db/client';
 import { BackupError, backupDatabase } from '../../src/db/backup';
 import { MigrationError, migrateWithBackup, pendingMigrations } from '../../src/db/migrate';
-import { RestoreError, restoreBackup } from '../../src/db/restore';
+import { recoverInterruptedRestore, RestoreError, restoreBackup } from '../../src/db/restore';
+import { startupRecovery } from '../../src/startupRecovery';
+import { API_MODELS, PRICE_VERSION } from '../../src/byok/prices';
+import { monthUsage, utcMonth } from '../../src/byok/billing';
 import { acquireInstanceLock } from '../../src/instanceLock';
 import { dataPaths, ensureDataDirs } from '../../src/paths';
 import { migrationsWithExtra } from '../helpers/migrations';
@@ -70,12 +76,146 @@ describe('backup before migration (PLAN 6, db.backup.test)', () => {
     sqlite.close();
 
     // Simulate a damaged DB, then restore.
-    const r = restoreBackup(paths, backupPath);
+    const r = await restoreBackup(paths, backupPath);
     expect(existsSync(join(r.movedTo, 'study_paper.sqlite'))).toBe(true);
     const restored = openSqlite(paths.dbFile);
     expect(restored.prepare(`SELECT id FROM threads`).all()).toEqual([{ id: 't-latest' }]);
     expect(restored.pragma('integrity_check', { simple: true })).toBe('ok');
     restored.close();
+  });
+
+  it('restores a backup set whose newest committed rows exist only in its WAL', async () => {
+    const { root, paths, sqlite } = await walOnlyDb();
+    const input = join(root, 'incoming.sqlite');
+    copyFileSync(paths.dbFile, input);
+    copyFileSync(paths.dbFile + '-wal', input + '-wal');
+    sqlite.close();
+    const target = dataPaths(join(root, 'new-data'));
+    ensureDataDirs(target);
+    const installing = restoreBackup(target, input);
+    const reader = openSqlite(input, { readonly: true });
+    try {
+      const index = statSync(input + '-shm');
+      await installing;
+      expect(rowCountOf(target.dbFile, "SELECT count(*) AS n FROM threads WHERE id = 't-latest'")).toBe(1);
+      expect(rowCount(reader, "SELECT count(*) AS n FROM threads WHERE id = 't-latest'")).toBe(1);
+      expect(statSync(input + '-shm').ino).toBe(index.ino);
+    } finally { reader.close(); }
+    expect(rowCountOf(input, "SELECT count(*) AS n FROM threads WHERE id = 't-latest'")).toBe(1);
+  });
+
+  it('leaves an external reader attached to the same WAL index when restoring a checkpointed source', async () => {
+    const { root, paths, sqlite } = await walOnlyDb();
+    sqlite.close(); // closed WAL-mode file, no sidecars
+    const target = dataPaths(join(root, 'other-data'));
+    ensureDataDirs(target);
+    expect(existsSync(paths.dbFile + '-shm')).toBe(false);
+    const installing = restoreBackup(target, paths.dbFile);
+    const reader = openSqlite(paths.dbFile, { readonly: true });
+    try {
+      const index = statSync(paths.dbFile + '-shm');
+      await installing;
+      expect(statSync(paths.dbFile + '-shm').ino).toBe(index.ino);
+      expect(rowCount(reader, "SELECT count(*) AS n FROM papers WHERE id='p-latest'")).toBe(1);
+    } finally { reader.close(); }
+  });
+
+  it('can undo a restore after startup cleanup with the original PDF and capture hashes, without rolling back the monthly bill', async () => {
+    const { root, paths, sqlite } = await walOnlyDb();
+    const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+    function put(paper: string, id: string, kind: 'capture' | 'pdf', name: string, data: string) {
+      const bytes = Buffer.from(data);
+      const rel = 'papers/' + paper + '/' + name;
+      const file = join(root, rel);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, bytes);
+      sqlite.prepare('INSERT INTO files (id,paperId,kind,relPath,sha256,bytes,mime,createdAt) VALUES(?,?,?,?,?,?,?,1)')
+        .run(id, paper, kind, rel, hash(bytes), bytes.length, kind === 'pdf' ? 'application/pdf' : 'image/png');
+      return { rel, hash: hash(bytes) };
+    }
+    const original = put('p-latest', 'pdf-one', 'pdf', 'paper.pdf', 'paper available before backup');
+    const before = join(root, 'before.sqlite');
+    await sqlite.backup(before);
+    sqlite.prepare("INSERT INTO papers(id,source,title,ingestStatus,createdAt,updatedAt) VALUES('new-upload','upload','New','done',2,2)").run();
+    const added = put('new-upload', 'pdf-two', 'pdf', 'paper.pdf', 'later user PDF');
+    const image = put('p-latest', 'area', 'capture', 'captures/area.png', 'later user capture');
+    sqlite.prepare("UPDATE threads SET imageFileId=? WHERE id=?").run('area', 't-latest');
+    sqlite.prepare("INSERT INTO api_charges (callId,month,model,generation,priceVersion,kind,spent,held,status) VALUES(?,?,?,?,?,'message',1200000,0,'settled')")
+      .run('post-backup-call', utcMonth(), API_MODELS.opus, 'generation', PRICE_VERSION);
+    sqlite.close();
+
+    const { movedTo } = await restoreBackup(paths, before);
+    expect(existsSync(join(root, added.rel))).toBe(false);
+    expect(existsSync(join(root, image.rel))).toBe(false);
+    const old = openSqlite(paths.dbFile);
+    try {
+      startupRecovery(old, paths);
+      expect(old.prepare('SELECT id FROM papers').all()).toEqual([{ id: 'p-latest' }]);
+      expect(monthUsage(old).spentMicroUsd).toBe(1_200_000);
+    } finally { old.close(); }
+    expect(hash(readFileSync(join(root, original.rel)))).toBe(original.hash);
+    expect(existsSync(join(root, added.rel))).toBe(false);
+    expect(existsSync(join(root, image.rel))).toBe(false);
+    for (const entry of [original, added, image]) expect(hash(readFileSync(join(movedTo, entry.rel)))).toBe(entry.hash);
+
+    await restoreBackup(paths, join(movedTo, basename(paths.dbFile)));
+    const afterUndo = openSqlite(paths.dbFile);
+    try {
+      startupRecovery(afterUndo, paths);
+      expect(monthUsage(afterUndo).spentMicroUsd).toBe(1_200_000);
+      expect(afterUndo.prepare('SELECT imageFileId FROM threads WHERE id=?').pluck().get('t-latest')).toBe('area');
+      expect(afterUndo.prepare('SELECT id FROM papers WHERE id=?').pluck().get('new-upload')).toBe('new-upload');
+      for (const entry of [original, added, image]) {
+        expect(hash(readFileSync(join(root, entry.rel)))).toBe(entry.hash);
+        expect(afterUndo.prepare('SELECT sha256 FROM files WHERE relPath=?').pluck().get(entry.rel)).toBe(entry.hash);
+      }
+    } finally { afterUndo.close(); }
+  });
+
+  it('refuses a standalone database with a different same-length PDF before the live database or files are moved', async () => {
+    const { root, paths, sqlite } = await walOnlyDb();
+    const file = join(paths.paperDir('p-latest'), 'paper.pdf');
+    mkdirSync(dirname(file));
+    writeFileSync(file, 'old');
+    const sha = (data: string) => createHash('sha256').update(data).digest('hex');
+    sqlite.prepare("INSERT INTO files (id,paperId,kind,relPath,sha256,bytes,mime,createdAt) VALUES('pdf','p-latest','pdf','papers/p-latest/paper.pdf',?,3,'application/pdf',1)").run(sha('old'));
+    const backup = join(root, 'previous.sqlite');
+    await sqlite.backup(backup);
+    writeFileSync(file, 'new');
+    sqlite.prepare('UPDATE files SET sha256=?').run(sha('new'));
+    sqlite.close();
+    await expect(restoreBackup(paths, backup)).rejects.toThrow(/paper file hash mismatch/);
+    expect(readFileSync(file, 'utf8')).toBe('new');
+    const db = openSqlite(paths.dbFile, { readonly: true });
+    try { expect(db.prepare('SELECT sha256 FROM files').pluck().get()).toBe(sha('new')); }
+    finally { db.close(); }
+    expect(readdirSync(paths.backupsDir)).toEqual([]);
+    expect(readdirSync(paths.tmpDir)).toEqual([]);
+  });
+
+  it('the next lock owner recovers the previous database and papers after the restore process exits during the exchange', async () => {
+    const { root, paths, sqlite } = await walOnlyDb();
+    const old = join(root, 'before.sqlite');
+    await sqlite.backup(old);
+    sqlite.prepare("UPDATE papers SET title='Current' WHERE id='p-latest'").run();
+    sqlite.close();
+    const paper = join(paths.papersDir, 'p-latest', 'paper.pdf');
+    mkdirSync(dirname(paper));
+    writeFileSync(paper, 'preserve');
+    const restoreUrl = pathToFileURL(join(import.meta.dirname, '../../src/db/restore.ts')).href;
+    const pathsUrl = pathToFileURL(join(import.meta.dirname, '../../src/paths.ts')).href;
+    const script = `import { restoreBackup } from ${JSON.stringify(restoreUrl)};
+      import { dataPaths } from ${JSON.stringify(pathsUrl)};
+      await restoreBackup(dataPaths(process.argv[1]),process.argv[2],Date.now(),{beforeSwap:()=>process.exit(73)});`;
+    const child = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, root, old], { encoding: 'utf8', timeout: 15_000 });
+    expect(child.status, child.stderr).toBe(73);
+    const server = acquireInstanceLock(paths.lockFile, 'server');
+    try {
+      recoverInterruptedRestore(paths);
+      recoverInterruptedRestore(paths); // idempotent startup
+      expect(rowCountOf(paths.dbFile, "SELECT count(*) AS n FROM papers WHERE title='Current'")).toBe(1);
+      expect(readFileSync(paper, 'utf8')).toBe('preserve');
+    } finally { server.release(); }
   });
 
   it('when the backup cannot be written, the migration does not run', async () => {
@@ -99,12 +239,12 @@ describe('backup before migration (PLAN 6, db.backup.test)', () => {
     sqlite.close();
     const held = acquireInstanceLock(paths.lockFile, 'server'); // this test process plays the running server
     try {
-      expect(() => restoreBackup(paths, backup)).toThrow(/server is running/);
+      await expect(restoreBackup(paths, backup)).rejects.toThrow(/server is running/);
       expect(rowCountOf(paths.dbFile, `SELECT count(*) AS n FROM papers`)).toBe(1); // untouched
     } finally {
       held.release();
     }
-    restoreBackup(paths, backup); // free again → works, and releases its own lock
+    await restoreBackup(paths, backup); // free again → works, and releases its own lock
     expect(existsSync(paths.lockFile)).toBe(false);
   });
 
@@ -117,10 +257,10 @@ describe('backup before migration (PLAN 6, db.backup.test)', () => {
     const empty = join(root, 'empty.sqlite');
     openSqlite(empty).close(); // valid SQLite file, but not a study_paper DB
     for (const bad of [garbage, empty]) {
-      expect(() => restoreBackup(paths, bad)).toThrow(RestoreError);
+      await expect(restoreBackup(paths, bad)).rejects.toThrow(RestoreError);
       expect(rowCountOf(paths.dbFile, `SELECT count(*) AS n FROM papers`)).toBe(1);
     }
-    expect(() => restoreBackup(paths, paths.dbFile)).toThrow(/live database file/);
+    await expect(restoreBackup(paths, paths.dbFile)).rejects.toThrow(/live database file/);
     expect(readdirSync(paths.dbDir).filter((f) => f.includes('.restore.'))).toEqual([]);
     expect(existsSync(paths.lockFile)).toBe(false);
   });
@@ -131,13 +271,13 @@ describe('backup before migration (PLAN 6, db.backup.test)', () => {
     await sqlite.backup(backup);
     sqlite.prepare(`INSERT INTO papers (id, source, title, ingestStatus, createdAt, updatedAt) VALUES ('p-after-backup','arxiv','After','done',2,2)`).run();
     sqlite.close();
-    expect(() =>
+    await expect(
       restoreBackup(paths, backup, Date.now(), {
         beforeSwap: () => {
           throw new Error('disk full (simulated)');
         },
       }),
-    ).toThrow(/original database was put back/);
+    ).rejects.toThrow(/original database was put back/);
     expect(rowCountOf(paths.dbFile, `SELECT count(*) AS n FROM papers`)).toBe(2); // the newer original, not the backup
     expect(readdirSync(paths.dbDir).filter((f) => f.includes('.restore.'))).toEqual([]);
     expect(existsSync(paths.lockFile)).toBe(false);

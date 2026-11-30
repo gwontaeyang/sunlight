@@ -186,7 +186,7 @@ describe('quoteEqualsN1 (DOM re-check)', () => {
   });
 });
 
-describe('matchQuote: word boundaries and NFKC chunks (review M1)', () => {
+describe('matchQuote: word boundaries and typographic chunks (review M1)', () => {
   const robot = [{ page: 1, text: 'The robot is nowhere.\nIt was a ﬁne day.' }];
   it('a space between two letters must be on both sides', () => {
     expect(matchQuote(robot, { exact: 'The robot is now here.' }).status).not.toBe('verbatim');
@@ -209,7 +209,7 @@ describe('matchQuote: word boundaries and NFKC chunks (review M1)', () => {
     expect(quoteEqualsN1('now here', 'nowhere')).toBe(false);
     expect(matchQuote([page], { exact: 'nowhere' }).status).toBe('verbatim');
   });
-  it('a quote matching only part of an NFKC-expanded character is not verbatim', () => {
+  it('a quote matching only part of an expanded ligature is not verbatim', () => {
     expect(matchQuote([{ page: 1, text: 'ﬁ' }], { exact: 'f' }).status).not.toBe('verbatim');
     expect(matchQuote([{ page: 1, text: 'x ﬁ y' }], { exact: 'x f' }).status).not.toBe('verbatim');
     expect(matchQuote([{ page: 1, text: 'eﬃcient' }], { exact: 'ef' }).status).not.toBe('verbatim');
@@ -252,8 +252,8 @@ describe('matchQuote: bounded work on line-end hyphen runs (review B2)', () => {
   it('the DP finds the right answer when the page is small enough for the work cap', () => {
     const pages = [{ page: 1, text: `${'-\n'.repeat(12)}X` }];
     expect(quoteEqualsN1(`${'-'.repeat(6)}X`, `${'-\n'.repeat(6)}X`)).toBe(true);
-    expect(quoteEqualsN1('X', `${'-\n'.repeat(6)}X`)).toBe(true);
-    expect(findExactHits(pages, { exact: `${'-'.repeat(6)}X` })).toHaveLength(13 - 6);
+    expect(quoteEqualsN1('X', `${'-\n'.repeat(6)}X`)).toBe(false);
+    expect(findExactHits(pages, { exact: `${'-'.repeat(6)}X` })).toHaveLength(1);
   });
   it('the work cap degrades to unchecked (never not_found, never verbatim) instead of blocking', () => {
     const pages = [{ page: 1, text: 'a'.repeat(20000) }];
@@ -356,10 +356,23 @@ describe('word boundaries on whole code points (review A2)', () => {
     expect(v('𠀀字', '𠀀 字')).toBe('verbatim'); // U+20000, CJK Extension B
     expect(v('정합방법', '정합 방법')).not.toBe('verbatim');
   });
-  it('PDF math alphanumerics (U+1D400–1D7FF) are folded by NFKC before the boundary check', () => {
-    expect(v('let 𝑥 be the state', 'let x be the state')).toBe('verbatim'); // 𝑥 = U+1D465 → x
-    expect(v('let 𝑥𝑦 be', 'let x y be')).not.toBe('verbatim'); // 𝑥𝑦 → xy: a space between letters must exist
-    expect(v('pose 𝐓 and', 'pose T and')).toBe('verbatim');
+  it.each([
+    ['let 𝑥 be the state', 'let x be the state'],
+    ['let 𝑥𝑦 be', 'let x y be'],
+    ['pose 𝐓 and', 'pose T and'],
+    ['Frequency is 10³ Hz.', 'Frequency is 103 Hz.'],
+    ['The vector is x₂.', 'The vector is x2.'],
+    ['value is ① here', 'value is 1 here'],
+    ['slope x′ at rest', "slope x' at rest"],
+    ['a − b', 'a - b'],
+    ['delta 10-\n3 units', 'delta 103 units'],
+  ])('only a literal scientific symbol in %s confirms the quote', (source, altered) => {
+    const result = matchQuote([{ page: 1, text: source }], { exact: altered });
+    expect(result.status).not.toBe('verbatim');
+    expect(result.score).toBeLessThan(1);
+    expect(quoteEqualsN1(altered, source)).toBe(false);
+    expect(v(source, source)).toBe('verbatim');
+    if (source.includes('10³')) expect(result.status).toBe('fuzzy');
   });
 });
 

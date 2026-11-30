@@ -1,3 +1,4 @@
+import { CredentialAclError } from './security/winAcl';
 // HTTP app: guards + every route in contracts/routes.ts (unimplemented → 501 DTO). Owner: supervisor.
 import { Hono, type Context, type Handler } from 'hono';
 import { API_SCHEMAS, type RouteSchemas } from '@study-paper/shared/contracts/api';
@@ -58,6 +59,7 @@ export function notImplemented(route: RouteId): Handler {
 }
 
 function onError(err: Error, c: Context) {
+  if (err instanceof CredentialAclError) return c.json(errorDto('credential_storage_unavailable', err.message), 503);
   if (err instanceof HttpError) return c.json(errorDto(err.code, err.message, err.details), err.status);
   console.error('[server] request failed');
   return c.json(errorDto('internal', 'internal error'), 500);

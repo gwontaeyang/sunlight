@@ -11,10 +11,12 @@ import { createApp } from './app';
 import { loadConfig } from './config';
 import { openSqlite, toDrizzle } from './db/client';
 import { MigrationError, migrateWithBackup } from './db/migrate';
+import { recoverInterruptedRestore } from './db/restore';
 import { acquireInstanceLock, InstanceLockError, type InstanceLock } from './instanceLock';
 import { Lifecycle, SHUTDOWN_DEADLINE_MS } from './lifecycle';
 import { ClaudeCliAdapter, createRunTask } from './llm/index';
 import { bindLiveLedgerLifecycle } from './llm/liveLedger';
+import { recheckStoredQuotes } from './llm/recheckStoredQuotes';
 import { MockLlmAdapter } from './llm/mockAdapter';
 import { dataPaths, ensureDataDirs } from './paths';
 import { startupRecovery } from './startupRecovery';
@@ -37,7 +39,6 @@ export async function startServer(userLauncher = false) {
   // Second line of defence (PLAN_M2 D23): with the network off, even a fetch that bypasses the guard is refused.
   if (config.network === 'off') disableGlobalFetch();
   const paths = dataPaths(config.dataDir);
-  ensureDataDirs(paths);
 
   // Exclusive per data dir, before anything touches the DB, tmp/ or the token file of a running server.
   let lock: InstanceLock;
@@ -49,7 +50,15 @@ export async function startServer(userLauncher = false) {
     process.exit(1);
   }
 
-  const sqlite = openSqlite(paths.dbFile);
+  let sqlite: ReturnType<typeof openSqlite>;
+  try {
+    recoverInterruptedRestore(paths);
+    ensureDataDirs(paths);
+    sqlite = openSqlite(paths.dbFile);
+  } catch (error) {
+    lock.release();
+    throw error;
+  }
   const closeDb = () => {
     try {
       sqlite.close();
@@ -59,6 +68,7 @@ export async function startServer(userLauncher = false) {
   };
   try {
     const m = await migrateWithBackup(sqlite, { backupsDir: paths.backupsDir });
+    recheckStoredQuotes(sqlite);
     if (m.applied.length) log(`migrations applied: ${m.applied.join(', ')}${m.backupPath ? ` (backup ${m.backupPath})` : ''}`);
   } catch (e) {
     console.error(`[study_paper] ${(e as Error).message}`);

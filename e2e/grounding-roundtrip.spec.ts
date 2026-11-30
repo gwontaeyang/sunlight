@@ -33,6 +33,7 @@ async function syntheticPdf(): Promise<Uint8Array> {
   }
   page.drawText(DUP, { x: 50, y: 588, size, font });
   page.drawText('Short left column line.', { x: 50, y: 576, size, font });
+  page.drawText('We sampled at 10³ Hz.', { x: 50, y: 564, size, font });
   // Right column: the same phrase again and a unique sentence.
   page.drawText(DUP, { x: 318, y: 600, size, font });
   page.drawText('The right column alone says this sentence.', { x: 318, y: 588, size, font });
@@ -78,8 +79,8 @@ async function expectRoundTrip(page: Page, cites: Citation[]) {
 
 test('synthetic two-column page: split items, "now here" vs "nowhere", duplicate phrase, unique right column', async ({ page }) => {
   const pdf = await syntheticPdf();
-  const cites = await serverCitations(pdf, ['It goes nowhere fast and never stops.', 'It goes now here fast and never stops.', DUP, 'The right column alone says this sentence.'], true);
-  expect(cites.map((c) => c.status)).toEqual(['verbatim', 'fuzzy', 'ambiguous', 'verbatim']);
+  const cites = await serverCitations(pdf, ['It goes nowhere fast and never stops.', 'It goes now here fast and never stops.', DUP, 'The right column alone says this sentence.', 'We sampled at 10³ Hz.', 'We sampled at 103 Hz.'], true);
+  expect(cites.map((c) => c.status)).toEqual(['verbatim', 'fuzzy', 'ambiguous', 'verbatim', 'verbatim', 'fuzzy']);
   await openWith(page, pdf);
   await expectRoundTrip(page, cites);
 });

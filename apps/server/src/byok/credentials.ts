@@ -18,7 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { PutSecretRequest } from '@study-paper/shared/contracts/api';
 import { existingRealpath, realDataDirMatcher } from '../security/realDataDir';
 import { isWindows, pathEquals } from '../security/platform';
-import { restrictDirToCurrentUser } from '../security/winAcl';
+import { CredentialAclError, verifyCredentialAcl } from '../security/winAcl';
 
 type Env = Record<string, string | undefined>;
 type Stored = { generation: string; updatedAt: number; key: string | null };
@@ -34,7 +34,8 @@ export function credentialDirectory(env: Env, userLauncher: boolean): string {
   const { SP_SECRETS_DIR: raw, SP_DATA_DIR: data, SP_CONFIG_PATH: config } = env;
   if (!raw?.trim() || !data?.trim() || !config?.trim()) throw new Error('SP_DATA_DIR, SP_CONFIG_PATH and SP_SECRETS_DIR are required');
   const roots = [resolve(data), dirname(resolve(config)), resolve(raw)];
-  if (new Set(roots).size !== 3 || new Set(roots.map((dir) => dirname(dir))).size !== 1)
+  if (roots.some((dir, i) => roots.slice(0, i).some(other => pathEquals(dir, other))) ||
+      !roots.every(dir => pathEquals(dirname(dir), dirname(roots[0]!))))
     throw new Error('data, config and secrets must be separate sibling directories');
   if ([...roots, resolve(config)].some((path) => !pathEquals(existingRealpath(path), path)))
     throw new Error('linked application paths are forbidden');
@@ -50,27 +51,32 @@ export function credentialDirectory(env: Env, userLauncher: boolean): string {
 
 export class CredentialStore {
   private listeners = new Set<() => void>();
-  constructor(readonly dir: string) {}
+  constructor(readonly dir: string, private readonly windowsAcl = isWindows() ? verifyCredentialAcl : undefined) {}
   private ensureDir() {
-    if (!pathEquals(existingRealpath(this.dir), this.dir)) throw unsafe();
+    if (!pathEquals(existingRealpath(this.dir), this.dir)) throw this.windowsAcl ? new CredentialAclError() : unsafe();
+    if (this.windowsAcl) {
+      this.windowsAcl(this.dir, 'directory');
+      return;
+    }
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const st = lstatSync(this.dir);
     if (!st.isDirectory()) throw unsafe();
-    if (isWindows()) {
-      // POSIX uid/mode are meaningless on win32: harden the directory with an ACL (best-effort, non-fatal) and
-      // otherwise rely on the %APPDATA% user-profile protection.
-      restrictDirToCurrentUser(this.dir);
-      return;
-    }
     if (st.uid !== process.getuid?.() || (st.mode & 0o777) !== 0o700) throw unsafe();
   }
   read(): Stored | null {
     this.ensureDir();
     let fd: number;
     try {
-      fd = openSync(join(this.dir, 'anthropic.json'), constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+      const target = join(this.dir, 'anthropic.json');
+      if (this.windowsAcl) {
+        const entry = lstatSync(target);
+        if (!entry.isFile() || entry.nlink !== 1) throw new CredentialAclError();
+        this.windowsAcl(target, 'file');
+      }
+      fd = openSync(target, constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     } catch (e) {
       if (missing(e)) return null;
+      if (this.windowsAcl) throw new CredentialAclError();
       throw unsafe();
     }
     try {
@@ -93,24 +99,40 @@ export class CredentialStore {
     }
   }
   status() {
-    const v = this.read();
-    return { keyConfigured: Boolean(v?.key), generation: v?.generation ?? null, updatedAt: v?.updatedAt ?? null };
+    try {
+      const v = this.read();
+      return { keyConfigured: Boolean(v?.key), generation: v?.generation ?? null, updatedAt: v?.updatedAt ?? null };
+    } catch (error) {
+      // Reading papers and subscription mode still work while BYOK is unavailable.
+      if (!(error instanceof CredentialAclError)) throw error;
+      return { keyConfigured: false, generation: null, updatedAt: null };
+    }
   }
   change(key: string | null) {
     if (key !== null && !PutSecretRequest.safeParse({ key }).success) throw new Error('invalid inference credential');
     this.read(); // Validate any existing destination before replacing it.
     const target = join(this.dir, 'anthropic.json');
     const tmp = join(this.dir, '.anthropic-' + process.pid + '-' + randomUUID() + '.tmp');
-    const fd = openSync(tmp, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | O_NOFOLLOW, 0o600);
+    const next: Stored = { key, generation: randomUUID(), updatedAt: Date.now() };
     try {
+      const fd = openSync(tmp, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | O_NOFOLLOW, 0o600);
       try {
-        writeFileSync(fd, JSON.stringify({ key, generation: randomUUID(), updatedAt: Date.now() }));
+        // Verify the empty file before the first secret byte is written. Same-directory rename preserves its ACL.
+        this.windowsAcl?.(tmp, 'file');
+        writeFileSync(fd, JSON.stringify(next));
         fsyncSync(fd);
       } finally {
         closeSync(fd);
       }
       renameSync(tmp, target);
-      for (const listener of this.listeners) listener();
+      try {
+        this.windowsAcl?.(target, 'file');
+      } catch (error) {
+        rmSync(target, { force: true });
+        throw error;
+      } finally {
+        for (const listener of this.listeners) listener();
+      }
       // Directory fsync for durability of the rename (POSIX only): win32 cannot open a directory as a file descriptor
       // and has no O_DIRECTORY, so this step is skipped there (the rename itself is still atomic via MoveFileEx).
       if (!isWindows()) {
@@ -121,13 +143,21 @@ export class CredentialStore {
           closeSync(directory);
         }
       }
+    } catch (e) {
+      if (this.windowsAcl && ['EACCES', 'EPERM'].includes((e as NodeJS.ErrnoException).code ?? '')) throw new CredentialAclError();
+      throw e;
     } finally {
       if (existsSync(tmp)) rmSync(tmp);
     }
-    return this.status();
+    return { keyConfigured: next.key !== null, generation: next.generation, updatedAt: next.updatedAt };
   }
   recoverTemps() {
-    this.ensureDir();
+    try {
+      this.ensureDir();
+    } catch (error) {
+      if (error instanceof CredentialAclError) return; // Never walk an untrusted secrets directory.
+      throw error;
+    }
     for (const name of readdirSync(this.dir)) {
       const match = /^\.anthropic-(\d+)-[\da-f-]{36}\.tmp$/.exec(name);
       if (!match) continue;

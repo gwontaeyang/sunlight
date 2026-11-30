@@ -2,6 +2,7 @@ import { credentialDirectory } from './byok/credentials';
 // Runtime configuration: config file (optional) + environment overrides. PLAN 2.1, 2.2.
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { DEFAULT_CONCURRENCY } from '@study-paper/shared/contracts/tasks';
 import { configFilePath, DEFAULT_PORT, DEFAULT_WEB_PORT, resolveApiPort, resolveDataDir, resolveWebPort } from './security/runtimePaths';
@@ -59,6 +60,11 @@ export interface AppConfig {
 
 type Env = Record<string, string | undefined>;
 
+/** Resolve from the module location, including escaped Unicode, spaces and native drive letters. */
+export function defaultWebDist(moduleUrl = import.meta.url, windows = process.platform === 'win32'): string {
+  return fileURLToPath(new URL('../../web/dist', moduleUrl), { windows });
+}
+
 export function loadConfig(env: Env = process.env, userLauncher = false, requireSecrets = false): AppConfig {
   assertStartupPaths(env, userLauncher);
   const secretsDir = requireSecrets ? credentialDirectory(env, userLauncher) : undefined;
@@ -87,7 +93,7 @@ export function loadConfig(env: Env = process.env, userLauncher = false, require
     timezone: file.timezone ?? 'Asia/Seoul',
     s2ApiKey: file.s2ApiKey ?? null,
     concurrency: file.concurrency ?? { ...DEFAULT_CONCURRENCY },
-    webDistDir: env.SP_WEB_DIST ? resolve(env.SP_WEB_DIST) : resolve(new URL('../../web/dist', import.meta.url).pathname),
+    webDistDir: env.SP_WEB_DIST ? resolve(env.SP_WEB_DIST) : defaultWebDist(),
     network: networkMode(env),
     networkMaxRequests: networkMaxRequests(env),
     autoEnabled: env.SP_AUTO === 'on',

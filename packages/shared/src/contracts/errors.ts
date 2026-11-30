@@ -12,6 +12,7 @@ export const ApiErrorCode = z.enum([
   'unsupported_media_type', // 415 body with a Content-Type other than application/json (upload: application/pdf)
   'internal', // 500
   'not_implemented', // 501 route registered but not implemented yet
+  'credential_storage_unavailable', // 503 private key storage could not be verified
   'reference_search_unavailable', // 503 reference metadata search disabled or temporarily unavailable
 ]);
 export type ApiErrorCode = z.infer<typeof ApiErrorCode>;
@@ -27,6 +28,7 @@ export const API_ERROR_STATUS: Record<ApiErrorCode, number> = {
   unsupported_media_type: 415,
   internal: 500,
   not_implemented: 501,
+  credential_storage_unavailable: 503,
   reference_search_unavailable: 503,
 };
 
