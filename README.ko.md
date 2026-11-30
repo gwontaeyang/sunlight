@@ -119,7 +119,7 @@ AI 패널에서 **논문 한눈에 요약 → 요약 만들기**를 누르면 �
 
 ## 데이터와 개인정보
 
-서버는 이 컴퓨터에서만 접속할 수 있습니다. PDF와 노트, SQLite DB는 `${XDG_DATA_HOME:-~/.local/share}/study_paper/`(Windows에서는 `%APPDATA%\Sunlight`)에 쌓입니다. 바로 옆의 `study_paper-config/`에는 실행 설정이, `study_paper-secrets/`에는 키가 들어갑니다. Linux와 macOS에서는 키 파일을 내 OS 계정만 읽을 수 있게 0600, 폴더는 0700으로 저장합니다. Windows에서는 이 POSIX 권한이 적용되지 않습니다. 데이터는 사용자별 `%APPDATA%` 프로필 아래에 있고, 앱이 추가로 해당 폴더를 내 계정으로 제한하는 ACL을 시도합니다(실패해도 계속 진행). 논문 백업에는 키가 들어가지 않습니다.
+서버는 이 컴퓨터에서만 접속할 수 있습니다. PDF와 노트, SQLite DB는 `${XDG_DATA_HOME:-~/.local/share}/study_paper/`(Windows에서는 `%APPDATA%\Sunlight`)에 쌓입니다. 바로 옆의 `study_paper-config/`에는 실행 설정이, `study_paper-secrets/`에는 키가 들어갑니다. Linux와 macOS에서는 키 파일을 내 OS 계정만 읽을 수 있게 0600, 폴더는 0700으로 저장합니다. Windows에서는 이 POSIX 권한이 적용되지 않습니다. 데이터는 사용자별 `%APPDATA%` 프로필 아래에 있고, 앱은 데이터 폴더의 권한을 추가로 제한합니다. API 키를 읽거나 저장하기 전에는 키 폴더와 파일에 현재 계정·SYSTEM·로컬 관리자 외의 접근 권한이 없는지 확인합니다. 권한을 확인할 수 없어도 논문은 계속 읽을 수 있습니다. 논문 백업에는 키가 들어가지 않습니다.
 
 ID로 가져올 때는 arXiv에 접속합니다. 로컬 PDF를 서재에 넣는 작업은 이 컴퓨터에서 끝납니다. AI에 질문하면 선택한 공급자에게 요청에 필요한 내용을 보냅니다. 질문에 따라 논문 PDF, 본문, 선택한 그림도 함께 보낼 수 있습니다.
 

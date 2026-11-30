@@ -119,7 +119,7 @@ Open **설정** (Settings) from the library or reader to choose how Sunlight rea
 
 ## Data and privacy
 
-The server listens only on this computer. PDFs, notes, and the SQLite database stay in `${XDG_DATA_HOME:-~/.local/share}/study_paper/` (on Windows, `%APPDATA%\Sunlight`). Next to it are `study_paper-config/` for optional settings and `study_paper-secrets/` for the key. On Linux and macOS the key file is readable only by your OS account (0600), inside a private directory (0700). On Windows those POSIX modes do not apply: the data lives under your per-user `%APPDATA%` profile, and the app additionally tries to restrict the folders to your account with an ACL (best-effort). Study-data backups exclude the key.
+The server listens only on this computer. PDFs, notes, and the SQLite database stay in `${XDG_DATA_HOME:-~/.local/share}/study_paper/` (on Windows, `%APPDATA%\Sunlight`). Next to it are `study_paper-config/` for optional settings and `study_paper-secrets/` for the key. On Linux and macOS the key file is readable only by your OS account (0600), inside a private directory (0700). On Windows those POSIX modes do not apply: the data lives under your per-user `%APPDATA%` profile, and the app restricts data folders on a best-effort basis. Before saving or reading an API key it verifies that the secrets folder and key file grant access only to your account, SYSTEM or local Administrators. If Windows cannot verify this, key storage is unavailable; you can still use the reader. Study-data backups exclude the key.
 
 Importing by ID contacts arXiv. Dropping a PDF into the library stays local. When you ask for AI help, your chosen provider receives what the task needs. That can include your question, the paper or its text, and an image you selected.
 
