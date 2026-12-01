@@ -74,7 +74,9 @@ export default defineConfig({
     },
     {
       command: `exec node node_modules/vite/bin/vite.js --config apps/web/vite.config.ts`,
-      env: { ...common, SP_PORT: String(E2E_PORTS.devApi), SP_WEB_PORT: String(E2E_PORTS.devWeb) },
+      // Vite's config calls assertStartupPaths() on serve, which requires SP_DATA_DIR. Share the dev API server's data
+      // tree (metadata-only validation, no lock) so a clean environment — CI, a fresh shell — can start the dev web server.
+      env: { ...common, SP_PORT: String(E2E_PORTS.devApi), SP_WEB_PORT: String(E2E_PORTS.devWeb), SP_DATA_DIR: join(root, 'dev'), SP_SECRETS_DIR: join(root, 'dev-secrets') },
       url: `http://127.0.0.1:${E2E_PORTS.devWeb}/`,
       reuseExistingServer: false,
       timeout: 60_000,
