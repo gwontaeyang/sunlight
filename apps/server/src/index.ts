@@ -67,7 +67,7 @@ export async function startServer(userLauncher = false) {
     }
   };
   try {
-    const m = await migrateWithBackup(sqlite, { backupsDir: paths.backupsDir });
+    const m = await migrateWithBackup(sqlite, { backupsDir: paths.backupsDir, userLauncher });
     recheckStoredQuotes(sqlite);
     if (m.applied.length) log(`migrations applied: ${m.applied.join(', ')}${m.backupPath ? ` (backup ${m.backupPath})` : ''}`);
   } catch (e) {

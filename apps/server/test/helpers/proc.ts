@@ -19,9 +19,9 @@ export interface StartedProcess {
   exit: Promise<number | null>;
 }
 
-export function startServerProcess(env: Record<string, string>, entry: string = SERVER_ENTRY): StartedProcess {
+export function startServerProcess(env: NodeJS.ProcessEnv, entry: string = SERVER_ENTRY, args: string[] = []): StartedProcess {
   let out = '';
-  const child = spawn(process.execPath, ['--import', 'tsx', entry], { cwd: REPO_ROOT, env: { ...process.env, SP_LLM: 'mock', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['--import', 'tsx', entry, ...args], { cwd: REPO_ROOT, env: { ...process.env, SP_LLM: 'mock', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout!.on('data', (c) => (out += c));
   child.stderr!.on('data', (c) => (out += c));
   children.push(child);

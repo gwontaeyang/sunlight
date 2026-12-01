@@ -94,6 +94,12 @@ export interface MigrateResult {
   backupPath: string | null;
 }
 
+// Quote the filename for the documented shell (PowerShell on Windows, POSIX sh elsewhere).
+function restoreCommand(backup: string, userLauncher = false): string {
+  const quoted = process.platform === 'win32' ? backup.replaceAll("'", "''") : backup.replaceAll("'", "'\\''");
+  return `npm run db:restore -- ${userLauncher ? '--user-data ' : ''}'${quoted}'`;
+}
+
 /**
  * 0. applied history must match this checkout (verifyAppliedMigrations) → else throw, nothing touched.
  * 1. nothing pending → no-op. 2. existing DB → online backup + verify (failure → throw, migrations NOT run).
@@ -101,7 +107,7 @@ export interface MigrateResult {
  */
 export async function migrateWithBackup(
   sqlite: Sqlite,
-  opts: { backupsDir: string; migrationsFolder?: string; now?: number },
+  opts: { backupsDir: string; migrationsFolder?: string; now?: number; userLauncher?: boolean },
 ): Promise<MigrateResult> {
   const migrationsFolder = opts.migrationsFolder ?? DEFAULT_MIGRATIONS_FOLDER;
   if (!existsSync(migrationsFolder)) throw new MigrationError(`migrations folder not found: ${migrationsFolder}`, null);
@@ -116,7 +122,7 @@ export async function migrateWithBackup(
   try {
     drizzleMigrate(drizzle(sqlite), { migrationsFolder, migrationsTable: MIGRATIONS_TABLE });
   } catch (e) {
-    const restore = backupPath ? ` Restore with: npm run db:restore -- ${backupPath}` : '';
+    const restore = backupPath ? ` Restore with: ${restoreCommand(backupPath, opts.userLauncher)}` : '';
     throw new MigrationError(`migration failed: ${(e as Error).message}.${restore}`, backupPath);
   }
   return { applied: pending.map((p) => p.tag), backupPath };
