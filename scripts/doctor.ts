@@ -8,8 +8,7 @@ import { createRequire } from 'node:module';
 import { resolveClaudeSpawn } from '../apps/server/src/llm/claudeSpawn';
 import { childEnv } from '../apps/server/src/security/subscriptionEnv';
 
-/** = engines.node in package.json and .nvmrc (one exact version; .npmrc has engine-strict). */
-const REQUIRED_NODE = `v${(JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as { engines: { node: string } }).engines.node}`;
+const REQUIRED_NODE = `v${readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').replace(/[\r\n]+$/, '')}`;
 const REQUIRED_NPM_MAJOR = 10;
 type Check = { name: string; ok: boolean; detail: string };
 const checks: Check[] = [];

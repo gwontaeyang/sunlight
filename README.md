@@ -10,9 +10,7 @@ Sunlight is a paper reader that runs on your computer. When you get stuck on a p
 
 ## Quick start
 
-On Linux x64 with glibc, you'll need **Node.js 22.23.5 and npm 10**. If you use nvm, `nvm install` picks up the version from the repository. Run these commands from your checkout.
-
-The quickest way, once you have [Node.js](https://nodejs.org) 22+ installed:
+On Linux x64 with glibc, use the exact Node.js version in [.nvmrc](.nvmrc) with npm 10. If you use nvm, run `nvm install && nvm use` from the Sunlight folder. Then start the app:
 
 ```sh
 ./start.sh
@@ -36,7 +34,7 @@ If the default port is busy, run `SP_PORT=4595 npm run start:user -- --user-data
 
 Native Windows support is new — **community testing is welcome, and it is not yet broadly verified on Windows.** If something misbehaves, the Linux steps also work inside WSL (below).
 
-You need **[Node.js 22 LTS](https://nodejs.org)** (the Windows `.msi` installer) and, to clone the repository, **[Git for Windows](https://git-scm.com/download/win)** — or download the repository as a ZIP and extract it. Then, in **PowerShell**, from the folder you cloned or extracted:
+Install the [Node.js Windows installer](https://nodejs.org/en/download/archive) (`.msi`) for the exact version in [.nvmrc](.nvmrc). Clone the repository with [Git for Windows](https://git-scm.com/download/win) or download and extract the ZIP. From the Sunlight folder, run this in **PowerShell**:
 
 ```powershell
 .\start.ps1
@@ -58,7 +56,7 @@ For Claude Code subscription mode, Sunlight looks for `claude.exe` on your PATH.
 
 ### Windows (WSL)
 
-The Linux instructions above work unchanged inside **WSL** (Windows Subsystem for Linux): install Node 22 in your WSL distribution and run `./start.sh`. Open the printed `http://127.0.0.1:…` address in your Windows browser.
+Follow the Linux quick start inside your **WSL** distribution, then open the printed `http://127.0.0.1:…` address in your Windows browser.
 
 ## Read a paper
 
@@ -130,6 +128,8 @@ The server listens only on this computer. PDFs, notes, and the SQLite database s
 Importing by ID contacts arXiv. Dropping a PDF into the library stays local. When you ask for AI help, your chosen provider receives what the task needs. That can include your question, the paper or its text, and an image you selected.
 
 ## Development
+
+When changing the supported Node.js version, edit [.nvmrc](.nvmrc) and run `npm run sync:node-engine` to update npm's manifest and lockfile.
 
 For a scratch installation, keep data, config, and secrets in three sibling directories.
 

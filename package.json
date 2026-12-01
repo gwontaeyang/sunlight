@@ -14,6 +14,7 @@
     "apps/web"
   ],
   "scripts": {
+    "sync:node-engine": "node scripts/sync-node-engine.mjs",
     "doctor": "tsx scripts/doctor.ts",
     "start:user": "tsx scripts/start-user.ts",
     "dev": "tsx scripts/check-startup-paths.ts && npm run copy:pdfjs && concurrently -k -n server,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",

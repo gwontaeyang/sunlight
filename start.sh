@@ -10,17 +10,20 @@ cd "$(dirname "$0")"
 
 say() { printf '\033[33m%s\033[0m\n' "$*"; }
 
-if ! command -v node >/dev/null 2>&1; then
-  say "Node.js is not installed. Install Node 22 (easiest with nvm):"
-  echo "  curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash"
-  echo "  then restart the terminal and run:  nvm install 22 && nvm use 22"
+# Command substitution drops trailing newlines, including those from a CRLF checkout.
+required_node="$(tr '\r' '\n' < .nvmrc)"
+if [[ ! "$required_node" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+  say "Expected an exact Node.js version (major.minor.patch) in .nvmrc."
   exit 1
 fi
-
-NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-if [ "$NODE_MAJOR" -lt 22 ]; then
-  say "Sunlight needs Node 22 or newer — you have $(node -v)."
-  say "With nvm:  nvm install 22 && nvm use 22"
+if ! command -v node >/dev/null 2>&1; then
+  say "Install Node.js $required_node. With nvm, run 'nvm install && nvm use' from the Sunlight folder."
+  exit 1
+fi
+actual_node="$(node --version)"
+if [[ "$actual_node" != "v$required_node" ]]; then
+  say "Sunlight requires Node.js $required_node (.nvmrc). Found $actual_node."
+  say "With nvm, run 'nvm install && nvm use' from the Sunlight folder."
   exit 1
 fi
 

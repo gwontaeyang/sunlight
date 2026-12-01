@@ -10,9 +10,7 @@ Sunlight는 내 컴퓨터에서 쓰는 논문 리더입니다. 읽다가 막히�
 
 ## 빠른 시작
 
-Linux x64(glibc)에서 **Node.js 22.23.5와 npm 10**을 준비하세요. nvm을 쓴다면 내려받은 폴더에서 `nvm install`을 실행하면 됩니다. 같은 폴더에서 아래 세 줄을 실행하세요.
-
-가장 빠른 방법은 [Node.js](https://nodejs.org) 22 이상을 설치한 뒤:
+Linux x64(glibc)에서는 [.nvmrc](.nvmrc)에 적힌 정확한 Node.js 버전과 npm 10을 사용하세요. nvm을 쓴다면 Sunlight 폴더에서 `nvm install && nvm use`를 실행하세요. 준비되면 같은 폴더에서 앱을 시작합니다.
 
 ```sh
 ./start.sh
@@ -36,7 +34,7 @@ npm run start:user -- --user-data
 
 Windows 네이티브 지원은 새로 추가되었습니다 — **테스트 참여를 환영하며, 아직 Windows에서 충분히 검증되지는 않았습니다.** 문제가 생기면 아래 WSL에서 Linux 방식 그대로 쓸 수 있습니다.
 
-**[Node.js 22 LTS](https://nodejs.org)**(Windows `.msi` 설치 파일)가 필요하고, 저장소를 clone하려면 **[Git for Windows](https://git-scm.com/download/win)**가 필요합니다(또는 저장소를 ZIP으로 받아 풀어도 됩니다). 그런 다음 clone하거나 압축을 푼 폴더에서 **PowerShell**로:
+[.nvmrc](.nvmrc)에 적힌 정확한 버전의 [Node.js Windows 설치 파일](https://nodejs.org/en/download/archive)(`.msi`)을 설치하세요. 저장소는 [Git for Windows](https://git-scm.com/download/win)로 clone하거나 ZIP으로 받아 풀면 됩니다. Sunlight 폴더에서 **PowerShell**로 실행하세요.
 
 ```powershell
 .\start.ps1
@@ -58,7 +56,7 @@ Claude Code 구독을 선택하면 Sunlight가 PATH에서 `claude.exe`를 찾습
 
 ### Windows (WSL)
 
-위 Linux 방식은 **WSL**(Windows Subsystem for Linux) 안에서 그대로 동작합니다. WSL 배포판에 Node 22를 설치하고 `./start.sh`를 실행한 뒤, 찍히는 `http://127.0.0.1:…` 주소를 Windows 브라우저에서 여세요.
+**WSL** 배포판 안에서 위의 Linux 빠른 시작 절차를 따른 뒤, 출력된 `http://127.0.0.1:…` 주소를 Windows 브라우저에서 여세요.
 
 ## 논문 한 편 읽기
 
@@ -130,6 +128,8 @@ DB 마이그레이션에 실패하면 Sunlight를 종료하고 저장소 폴더�
 ID로 가져올 때는 arXiv에 접속합니다. 로컬 PDF를 서재에 넣는 작업은 이 컴퓨터에서 끝납니다. AI에 질문하면 선택한 공급자에게 요청에 필요한 내용을 보냅니다. 질문에 따라 논문 PDF, 본문, 선택한 그림도 함께 보낼 수 있습니다.
 
 ## 개발
+
+지원하는 Node.js 버전을 변경할 때는 [.nvmrc](.nvmrc)를 수정하고 `npm run sync:node-engine`을 실행해 npm의 패키지 설정과 잠금 파일에 반영하세요.
 
 개발용 데이터·설정·키를 형제 폴더로 지정하세요. 브라우저 시험에는 로컬 Google Chrome이 필요합니다.
 
