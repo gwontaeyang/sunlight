@@ -64,9 +64,9 @@ export function OverviewPanel({ paperId, uploaded, unavailable }: { paperId: str
   }, [paperId, attach, start]);
   const pending = saved.data?.pending;
   useEffect(() => {
-    if (!saved.isFetching && pending && !active && pending.clientRequestId !== lastAttach.current)
+    if (!saved.isFetching && pending && !active && !run.state.cancelling && pending.clientRequestId !== lastAttach.current)
       void connect(pending.regenerate, pending.clientRequestId);
-  }, [active, saved.isFetching, pending, connect]);
+  }, [active, saved.isFetching, pending, connect, run.state.cancelling]);
   const result = saved.data?.result;
   return (
     <section data-testid="pn-overview" aria-label="논문 한눈에 요약" className="min-h-0 overflow-y-auto pb-3 text-sl-ui text-sl-body">
@@ -79,14 +79,14 @@ export function OverviewPanel({ paperId, uploaded, unavailable }: { paperId: str
       {active ? (
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <span role="status">{run.state.phase === 'queued' ? '요약 생성 순서를 기다리는 중입니다.' : '요약을 만들고 있습니다.'}</span>
-          <button type="button" className={button} disabled={run.state.cancelling} onClick={() => void run.cancel()}>취소</button>
+          <button type="button" className={button} disabled={run.state.cancelling} onClick={() => void run.cancel()}>{run.state.cancelling ? '취소 확인 중…' : '취소'}</button>
         </div>
       ) : saved.data && (
         <div className="mb-2">
           <button type="button" data-testid="pn-overview-generate" className={button}
-            disabled={saved.isFetching || (!pending && !!unavailable)}
-            onClick={() => void connect(pending?.regenerate ?? Boolean(result), pending?.clientRequestId)}>
-            {pending ? '진행 중인 요약 다시 연결' : result ? '다시 만들기' : '요약 만들기'}
+            disabled={saved.isFetching || (!run.state.cancelling && !pending && !!unavailable)}
+            onClick={() => run.state.cancelling ? void run.retry() : void connect(pending?.regenerate ?? Boolean(result), pending?.clientRequestId)}>
+            {run.state.cancelling ? '취소 상태 다시 확인' : pending ? '진행 중인 요약 다시 연결' : result ? '다시 만들기' : '요약 만들기'}
           </button>
           {unavailable && !pending && <p className="mt-1 text-sl-muted">{unavailable}</p>}
         </div>

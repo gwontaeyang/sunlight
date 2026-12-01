@@ -5,7 +5,7 @@
 // - Every new request gets clientRequestId = crypto.randomUUID(); retry() re-sends the same request with the SAME
 //   id, so the server attaches to the existing run (replay) instead of starting a second one.
 // - cancel() asks the server (llm.runs.cancel, also while queued) and the stream then ends with run.error
-//   {code:'cancelled'}; abort() only closes the connection (AbortController). Unmount aborts.
+//   {code:'cancelled'}; abort() only closes the connection. An explicit cancellation survives a view unmount.
 // - A connection cut abnormally after the response started (the body read rejects) is 'stream_interrupted' like a clean
 //   EOF without a terminal event; once this stream's run.done / run.error is applied, a later transport error or abort
 //   does not overwrite that state (review D-I10-01).
@@ -235,33 +235,68 @@ export interface UseRunStreamOptions {
   onEvent?: (e: SseEvent, s: RunStreamState) => void;
 }
 
+// A remounted OverviewPanel sees the pending request ID in overview.get. Keep explicit cancellation intent
+// across those mounts for this browser session. The server remains authoritative about the outcome.
+const pendingCancellations = new WeakMap<ApiClient, Set<string>>();
+
 export function useRunStream(opts: UseRunStreamOptions = {}) {
   const client = opts.client ?? api;
   const stateRef = useRef<RunStreamState>(IDLE_RUN);
   const ctrlRef = useRef<AbortController | null>(null);
+  const mounted = useRef(true);
   const genRef = useRef(0);
+  const cancelRef = useRef<(() => Promise<void>) | null>(null);
   const optsRef = useRef(opts);
   optsRef.current = opts;
   const [, rerender] = useReducer((x: number) => x + 1, 0);
 
   const set = useCallback((s: RunStreamState) => {
     stateRef.current = s;
-    rerender();
+    if (mounted.current) rerender();
   }, []);
 
   const send = useCallback(
-    async (request: RunRequest, clientRequestId: string) => {
+    async function listen(request: RunRequest, clientRequestId: string, confirming = false): Promise<void> {
       ctrlRef.current?.abort();
       const ctrl = new AbortController();
       ctrlRef.current = ctrl;
       const gen = ++genRef.current;
-      set({ ...IDLE_RUN, phase: 'starting', request, clientRequestId, requestedAt: Date.now() });
+      let intents = pendingCancellations.get(client);
+      if (!intents) pendingCancellations.set(client, intents = new Set());
+      const cancelling = intents.has(clientRequestId);
+      const paperArtifact = request.route === 'studyPath.generate' || request.route === 'overview.generate';
+      set({ ...IDLE_RUN, phase: 'starting', request, clientRequestId, requestedAt: Date.now(), cancelling });
       // Review D-I10-01: whether the terminal event of THIS stream was applied, and what a consumer's onEvent threw (a
       // bug in the page, not a dropped connection). Review D-FX2R1-02: whether the response started (client.request
       // resolved) — only then can a non-ApiError be a cut body read.
       let terminalSeen = false;
       let consumerError: unknown = null;
       let responseStarted = false;
+      // Keep reading until the server supplies a terminal event. A 204 also covers an already finished run.
+      let cancelSent = false;
+      let cancelDeadline: ReturnType<typeof setTimeout> | undefined;
+      const cancel = async () => {
+        if (gen !== genRef.current || !isActive(stateRef.current)) return;
+        const { runId } = stateRef.current;
+        if (paperArtifact) {
+          intents.add(clientRequestId);
+          cancelDeadline ??= setTimeout(() => ctrl.abort(), 10_000);
+        } else if (!runId) {
+          // Other routes lack attach-only replay. Closing their transport preserves their original disconnect policy.
+          ctrl.abort();
+          return;
+        }
+        if (!stateRef.current.cancelling) set({ ...stateRef.current, cancelling: true });
+        if (!runId || cancelSent) return;
+        cancelSent = true;
+        try {
+          await client.call('llm.runs.cancel', { params: { runId }, signal: ctrl.signal });
+        } catch {
+          if (!terminalSeen) ctrl.abort(); // Indeterminate POST: reconcile through the original request ID below.
+        }
+      };
+      cancelRef.current = cancel;
+      if (cancelling) void cancel();
       const tracked: ApiClient = {
         ...client,
         request: async (...args: Parameters<ApiClient['request']>) => {
@@ -274,12 +309,18 @@ export function useRunStream(opts: UseRunStreamOptions = {}) {
         await streamRoute(request.route, {
           client: tracked,
           params: request.params,
-          body: { ...request.body, clientRequestId } as never,
+          body: { ...request.body, clientRequestId, ...(cancelling && paperArtifact ? { attachOnly: true } : {}) } as never,
           signal: ctrl.signal,
           onEvent: (e) => {
             if (gen !== genRef.current || !e.event.startsWith('run.')) return;
             set(applyRunEvent(stateRef.current, e as RunSseEvent));
-            if (e.event === 'run.done' || e.event === 'run.error') terminalSeen = true;
+            if (e.event === 'run.accepted' && stateRef.current.cancelling) void cancel();
+            if (e.event === 'run.done' || e.event === 'run.error') {
+              terminalSeen = true;
+              intents.delete(clientRequestId);
+              clearTimeout(cancelDeadline);
+              if (!mounted.current) ctrl.abort();
+            }
             try {
               optsRef.current.onEvent?.(e, stateRef.current);
             } catch (thrown) {
@@ -297,9 +338,31 @@ export function useRunStream(opts: UseRunStreamOptions = {}) {
         // so does the consumer's own exception at the terminal event ('unknown', as at any other event — review
         // D-FX2R1-02: never swallowed).
         if (terminalSeen && !(err instanceof ApiError) && !(consumerError !== null && err === consumerError)) return;
+        if (paperArtifact && cancelling && !responseStarted && err instanceof ApiError && err.status === 404 && err.code === 'not_found') {
+          // An authoritative attach-only lookup found no row. A later generation still requires an explicit click.
+          intents.delete(clientRequestId);
+          set({ ...stateRef.current, phase: 'error', cancelling: false, queuedPosition: null, error: {
+            code: 'not_found', source: 'http', retryable: false,
+            message: '서버에 이 요청의 실행 기록이 없습니다.',
+          } });
+          return;
+        }
+        // A rejected initial POST never created this run. Otherwise a lost response cannot confirm cancellation.
+        const rejectedBeforeRun = !cancelling && !responseStarted && err instanceof ApiError && err.status >= 400 && err.status < 500;
+        if (paperArtifact && !terminalSeen && consumerError === null && stateRef.current.cancelling && !rejectedBeforeRun) {
+          if (!confirming) return listen(request, clientRequestId, true);
+          set({ ...stateRef.current, phase: 'error', queuedPosition: null, error: {
+            code: 'cancel_unconfirmed', source: 'stream', retryable: true,
+            message: '취소 여부를 확인하지 못했습니다. 같은 요청에 다시 연결해 확인하세요.',
+          } });
+          return;
+        }
+        if (rejectedBeforeRun) intents.delete(clientRequestId);
         set({ ...stateRef.current, phase: 'error', cancelling: false, queuedPosition: null, error: toRunError(classifyStreamError(err, consumerError, responseStarted), ctrl.signal.aborted, request.route) });
       } finally {
+        clearTimeout(cancelDeadline);
         if (gen === genRef.current) {
+          cancelRef.current = null;
           ctrlRef.current = null;
           optsRef.current.onSettled?.(stateRef.current);
         }
@@ -321,31 +384,26 @@ export function useRunStream(opts: UseRunStreamOptions = {}) {
   /** Closes the connection (the server cancels interactive runs on disconnect). */
   const abort = useCallback(() => ctrlRef.current?.abort(), []);
 
-  /** Server-side cancel (works while queued). Before run.accepted there is no runId: close the connection. */
-  const cancel = useCallback(async () => {
-    const s = stateRef.current;
-    if (!isActive(s)) return;
-    if (!s.runId) {
-      abort();
-      return;
-    }
-    set({ ...s, cancelling: true });
-    try {
-      await client.call('llm.runs.cancel', { params: { runId: s.runId } });
-    } catch {
-      // Cancel route failed (e.g. not implemented yet): closing the connection still cancels the run.
-      if (stateRef.current.runId === s.runId && isActive(stateRef.current)) abort();
-    }
-  }, [abort, client, set]);
+  /** Before run.accepted the intent is held by this request until its run ID arrives. */
+  const cancel = useCallback(() => cancelRef.current?.() ?? Promise.resolve(), []);
 
   const reset = useCallback(() => {
     ctrlRef.current?.abort();
     genRef.current++;
+    cancelRef.current = null;
     ctrlRef.current = null;
     set(IDLE_RUN);
   }, [set]);
 
-  useEffect(() => () => ctrlRef.current?.abort(), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      // Navigation alone detaches. An explicit cancellation may still need the accepted or terminal event.
+      const id = stateRef.current.clientRequestId;
+      if (!id || !pendingCancellations.get(client)?.has(id)) ctrlRef.current?.abort();
+    };
+  }, [client]);
 
   return { state: stateRef.current, start, attach: send, retry, cancel, abort, reset };
 }

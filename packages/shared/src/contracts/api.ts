@@ -486,7 +486,11 @@ export const OverviewDto = z.object({
   pending: z.object({ runId: IdSchema, clientRequestId: ClientRequestId, regenerate: z.boolean() }).nullable(),
 });
 export type OverviewDto = z.infer<typeof OverviewDto>;
-const GeneratePaperArtifactRequest = z.strictObject({ clientRequestId: ClientRequestId, regenerate: z.boolean().optional() });
+const GeneratePaperArtifactRequest = z.strictObject({
+  clientRequestId: ClientRequestId, regenerate: z.boolean().optional(),
+  // Reconcile an uncertain cancellation without starting another paid job. Excluded from payload identity.
+  attachOnly: z.literal(true).optional(),
+});
 const CheckStudyPathRequest = z.strictObject({ runId: IdSchema, index: z.number().int().min(0).lt(STUDY_PATH_MAX_CHECKS), checked: z.boolean() });
 
 // Only these user settings may cross the HTTP boundary. The settings table also contains private ingest state.

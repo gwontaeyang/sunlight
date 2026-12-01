@@ -204,21 +204,98 @@ describe('useRunStream', () => {
     expect(st().error).toMatchObject({ code: 'cancelled', message: '취소했습니다' });
   });
 
-  it('cancel falls back to closing the connection when the cancel route fails', async () => {
-    const server = createFakeServer((c) => (c.url.endsWith('/cancel') ? { status: 501, json: { error: { code: 'not_implemented', message: 'x' } } } : undefined));
+  it.each([false, true])('interactive cancel never starts another POST when the run is unknown or cancel fails (accepted=%s)', async (accepted) => {
+    const server = createFakeServer(c => c.url.endsWith('/cancel')
+      ? { status: 501, json: { error: { code: 'not_implemented', message: 'unsupported' } } } : undefined);
     const { result } = renderHook(() => useRunStream({ client: server.client }));
-    let p!: Promise<void>;
-    act(() => {
-      p = result.current.start(explainReq);
-    });
+    let posted!: Promise<void>;
+    act(() => { posted = result.current.start(explainReq); });
     await waitFor(() => expect(server.streamCount()).toBe(1));
-    await act(async () => server.push(ev.accepted(), ev.queued(1)));
-    await waitFor(() => expect(result.current.state.phase).toBe('queued'));
-    await act(async () => {
-      await result.current.cancel();
-      await p;
-    });
+    if (accepted) await act(async () => server.push(ev.accepted(), ev.queued(1)));
+    await act(async () => { await result.current.cancel(); await posted; });
     expect(result.current.state.error?.source).toBe('aborted');
+    expect(server.streamCount()).toBe(1);
+    expect(server.calls.filter(c => c.url.endsWith('/cancel'))).toHaveLength(accepted ? 1 : 0);
+  });
+
+  it.each(['studyPath.generate', 'overview.generate'] as const)(
+    '%s: remembers cancel before accepted, even if the view unmounts, and waits for the server terminal',
+    async (route) => {
+      const { server, hook, onSettled } = setup();
+      const task = route === 'studyPath.generate' ? 'study_path' : 'paper_overview';
+      let posted!: Promise<void>;
+      act(() => { posted = hook.result.current.start({ route, params: { id: PAPER }, body: { regenerate: false } }); });
+      await act(async () => { await hook.result.current.cancel(); await hook.result.current.cancel(); });
+      expect(hook.result.current.state.cancelling).toBe(true);
+      expect(server.calls.some(c => c.url.endsWith('/cancel'))).toBe(false);
+      hook.unmount();
+      await act(async () => server.push(ev.acceptedRun({ runId: 'before-accepted', task })));
+      await waitFor(() => expect(server.calls.filter(c => c.url.endsWith('/cancel'))).toEqual([
+        { method: 'POST', url: '/api/llm/runs/before-accepted/cancel', body: undefined },
+      ]));
+      expect(onSettled).not.toHaveBeenCalled();
+      await act(async () => { server.push(ev.error('cancelled')); server.end(); await posted; });
+      expect(onSettled.mock.calls[0]?.[0]).toMatchObject({ cancelling: false, error: { code: 'cancelled', source: 'run' } });
+    },
+  );
+
+  it.each(['before-accepted', 'cancel-response', 'terminal'] as const)(
+    'a lost %s during cancellation replays the exact request and accepts the actual terminal',
+    async (lost) => {
+      let attempts = 0;
+      const server = createFakeServer(c => {
+        if (c.url.endsWith('/cancel') && ++attempts === 1 && lost === 'cancel-response') throw new TypeError('lost response');
+        return undefined;
+      });
+      const onSettled = vi.fn();
+      const { result } = renderHook(() => useRunStream({ client: server.client, onSettled }));
+      const accepted = ev.acceptedRun({ task: 'paper_overview', runId: 'summary' });
+      let posted!: Promise<void>;
+      act(() => { posted = result.current.start({ route: 'overview.generate', params: { id: PAPER }, body: { regenerate: true } }); });
+      await waitFor(() => expect(server.streamCount()).toBe(1));
+      if (lost !== 'before-accepted') await act(async () => server.push(accepted));
+      await act(async () => result.current.cancel());
+      if (lost !== 'cancel-response') await act(async () => server.fail());
+      await waitFor(() => expect(server.streamCount()).toBe(2));
+      expect(result.current.state.cancelling).toBe(true);
+      expect(onSettled).not.toHaveBeenCalled();
+      const requests = server.calls.filter(c => c.url.endsWith('/generate'));
+      expect(requests[1]).toEqual({ ...requests[0], body: { ...requests[0]!.body, attachOnly: true } });
+      // An already completed run may replay success even after the cancel POST failed or returned 204.
+      await act(async () => { server.push(accepted, ev.done('저장된 요약')); server.end(); await posted; });
+      expect(result.current.state).toMatchObject({ phase: 'done', text: '저장된 요약', cancelling: false });
+      expect(onSettled).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('repeated cancel transport failures stay retryable without a loop; a manual retry retains the request and intent', async () => {
+    let cancelCalls = 0;
+    const server = createFakeServer(c => {
+      if (c.url.endsWith('/cancel') && ++cancelCalls <= 2) throw new TypeError('offline');
+      return undefined;
+    });
+    const { result } = renderHook(() => useRunStream({ client: server.client }));
+    const request: RunRequest = { route: 'studyPath.generate', params: { id: PAPER }, body: { regenerate: true } };
+    const accepted = ev.acceptedRun({ task: 'study_path', runId: 'study' });
+    let posted!: Promise<void>;
+    act(() => { posted = result.current.start(request); });
+    await waitFor(() => expect(server.streamCount()).toBe(1));
+    await act(async () => server.push(accepted));
+    await act(async () => result.current.cancel());
+    await waitFor(() => expect(server.streamCount()).toBe(2));
+    await act(async () => { server.push(accepted); await posted; });
+    expect(result.current.state).toMatchObject({ phase: 'error', cancelling: true, error: { code: 'cancel_unconfirmed', retryable: true } });
+    expect(server.streamCount()).toBe(2);
+
+    act(() => { posted = result.current.retry(); });
+    await waitFor(() => expect(server.streamCount()).toBe(3));
+    await act(async () => server.push(accepted));
+    await waitFor(() => expect(cancelCalls).toBe(3));
+    const requests = server.calls.filter(c => c.url.endsWith('/generate'));
+    const replay = { ...requests[0], body: { ...requests[0]!.body, attachOnly: true } };
+    expect(requests.slice(1)).toEqual([replay, replay]);
+    await act(async () => { server.push(ev.error('cancelled')); server.end(); await posted; });
+    expect(result.current.state).toMatchObject({ cancelling: false, error: { source: 'run', code: 'cancelled' } });
   });
 
   it('retry re-sends the same request with the same clientRequestId; a new start gets a new one', async () => {

@@ -130,9 +130,9 @@ export function StudyPathView({ paper, uploaded = false, open, onClose, canGener
 
   async function generate() {
     if (active || run.busyElsewhere || !saved.data) return;
-    if (pending) await connect(id, pending.regenerate, pending.clientRequestId);
-    else if (interrupted && run.request && run.state.clientRequestId)
+    if (interrupted && run.request && run.state.clientRequestId && (run.state.cancelling || !pending))
       await connect(id, !!run.request.body.regenerate, run.state.clientRequestId);
+    else if (pending) await connect(id, pending.regenerate, pending.clientRequestId);
     else if (canGenerate) await connect(id, Boolean(result));
   }
   return (
@@ -164,13 +164,13 @@ export function StudyPathView({ paper, uploaded = false, open, onClose, canGener
               {active ? (
                 <div className="flex flex-wrap items-center gap-2 text-sl-ui text-sl-muted">
                   <span role="status">{run.state.phase === 'queued' ? '생성 순서를 기다리는 중입니다.' : '공부 자료를 만들고 있습니다.'}</span>
-                  {run.state.runId && <button className={control} type="button" onClick={() => void run.cancel()} disabled={run.state.cancelling}>중단</button>}
+                  <button className={control} type="button" onClick={() => void run.cancel()} disabled={run.state.cancelling}>{run.state.cancelling ? '취소 확인 중…' : '중단'}</button>
                 </div>
               ) : (
                 <button type="button" data-testid={result ? 'rd-study-path-regenerate' : 'rd-study-path-generate'}
                   className={result ? control : primary} disabled={run.busyElsewhere || (!canGenerate && !reconnect) || saved.isFetching || check.isPending}
                   onClick={() => void generate()}>
-                  {reconnect ? '진행 중인 요청 다시 연결' : result ? '다시 만들기' : '공부 자료 만들기'}
+                  {run.state.cancelling ? '취소 상태 다시 확인' : reconnect ? '진행 중인 요청 다시 연결' : result ? '다시 만들기' : '공부 자료 만들기'}
                 </button>
               )}
               {run.busyElsewhere && <p className="text-sl-ui text-sl-muted">다른 논문의 공부 자료를 만들고 있습니다.</p>}

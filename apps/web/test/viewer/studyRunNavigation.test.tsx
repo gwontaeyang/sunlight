@@ -5,7 +5,7 @@ import type { StudyPathDto } from '@study-paper/shared/contracts/api';
 import { StudyRunProvider, useStudyProgress } from '../../src/study/StudyRunProvider';
 import { StudyPathView } from '../../src/viewer/StudyPathView';
 import { PAPER, renderWithApi } from '../panel/panelHarness';
-import { ev } from '../panel/sseFake';
+import { ev, type FakeCall } from '../panel/sseFake';
 import { LINKS_PAPER, structureFixture } from '../panel/structureFixture';
 
 afterEach(cleanup);
@@ -28,8 +28,10 @@ function Routes() {
   </>;
 }
 
-function setup(first = empty()) {
-  const { server, qc } = renderWithApi(<StudyRunProvider><Routes /></StudyRunProvider>, ({ method, url }) => {
+function setup(first = empty(), missing?: (c: FakeCall) => boolean) {
+  const { server, qc } = renderWithApi(<StudyRunProvider><Routes /></StudyRunProvider>, (call) => {
+    const { method, url } = call;
+    if (missing?.(call)) return { status: 404, json: { error: { code: 'not_found', message: 'missing run' } } };
     if (url.endsWith('/structure')) return { status: 200, json: structureFixture() };
     if (method === 'GET' && url === path(PAPER)) return { status: 200, json: first };
     if (method === 'GET' && url === path(LINKS_PAPER)) return { status: 200, json: empty() };
@@ -134,4 +136,40 @@ it('opens the saved result without issuing another generation if the server fini
   expect(screen.queryByRole('button', { name: '진행 중인 요청 다시 연결' })).toBeNull();
   expect(screen.queryByTestId('active-paper')).toBeNull();
   expect(requests()).toHaveLength(1);
+});
+
+it('cancels a study request clicked before acceptance, even after returning to the library', async () => {
+  const { server, requests } = setup();
+  fireEvent.click(await screen.findByTestId('rd-study-path-generate'));
+  fireEvent.click(await screen.findByRole('button', { name: '중단' }));
+  visit('서재');
+  expect(server.calls.filter(c => c.url.endsWith('/cancel'))).toHaveLength(0);
+  await waitFor(() => expect(server.streamCount()).toBe(1));
+  await act(async () => server.push(ev.acceptedRun({ task: 'study_path', runId })));
+  await waitFor(() => expect(server.calls.filter(c => c.url.endsWith('/cancel'))).toEqual([
+    { method: 'POST', url: `/api/llm/runs/${runId}/cancel`, body: undefined },
+  ]));
+  await act(async () => { server.push(ev.error('cancelled')); server.end(); });
+  visit('첫 논문');
+  expect((await screen.findByRole('alert')).textContent).toContain('취소했습니다');
+  expect(requests()).toHaveLength(1);
+});
+
+it.each(['첫 논문', '둘째 논문'])('a missing run is reported explicitly and %s can start a new generation on click', async nextPaper => {
+  const { server, requests } = setup(empty(), c => c.body?.attachOnly === true);
+  fireEvent.click(await screen.findByTestId('rd-study-path-generate'));
+  fireEvent.click(await screen.findByRole('button', { name: '중단' }));
+  await waitFor(() => expect(server.streamCount()).toBe(1));
+  await act(async () => server.fail());
+  expect((await screen.findByRole('alert')).textContent).toBe('서버에 이 요청의 실행 기록이 없습니다.');
+  expect(screen.queryByRole('button', { name: '취소 상태 다시 확인' })).toBeNull();
+  expect(requests()).toHaveLength(2);
+  visit(nextPaper);
+  const next = await screen.findByRole('button', { name: '공부 자료 만들기' });
+  expect((next as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(next);
+  await waitFor(() => expect(server.streamCount()).toBe(2));
+  const calls = requests();
+  expect(calls.at(-1)?.url).toBe(path(nextPaper === '첫 논문' ? PAPER : LINKS_PAPER) + '/generate');
+  expect(calls.at(-1)?.body?.clientRequestId).not.toBe(calls[0]!.body?.clientRequestId);
 });
