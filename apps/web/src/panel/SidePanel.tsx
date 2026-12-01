@@ -246,7 +246,7 @@ export function SidePanel({ paperId, uploaded = false, textExcerpts = false, ove
                 focusOrdinal={focus?.tab === 'references' ? (focus.referenceOrdinal ?? null) : null} focusNonce={focus?.nonce ?? 1} />
             </div>
             <div className={`flex min-h-0 flex-1 flex-col px-4 py-3 ${tab === 'glossary' ? '' : 'hidden'}`}>
-              <GlossaryTab paperId={paperId} />
+              <GlossaryTab paperId={paperId} focusTermId={focus?.tab === 'glossary' ? focus.glossaryTermId : undefined} focusNonce={focus?.nonce} />
             </div>
           </StructureContext.Provider>
           <div data-testid="grounding-notice" className="shrink-0 border-t border-sl-line px-4 py-2.5 text-sl-label text-sl-muted">

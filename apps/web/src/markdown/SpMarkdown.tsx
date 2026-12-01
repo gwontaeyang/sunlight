@@ -37,6 +37,8 @@ export interface SpMarkdownProps {
    * which sets this from pairCitations — not by hand.
    */
   unpaired?: boolean;
+  /** A preview of another paper has no access to this reader's navigation or external links. */
+  readOnlyLinks?: boolean;
 }
 
 export const UNPAIRED_NOTE = '저장된 인용과 현재 표시 규칙이 달라 확인 표시를 생략함';
@@ -88,7 +90,17 @@ function SpImage(props: { src?: unknown; alt?: unknown }) {
 
 const COMPONENTS = { a: SpLink, img: SpImage } as unknown as Components;
 
-export function SpMarkdown({ displayMd, citations, blocks, stats, phase: phaseIn, onCitationClick, unpaired = false }: SpMarkdownProps) {
+function PreviewLink(props: AProps) {
+  if (props[CHIP_ATTR] === '1') {
+    if (props[CHIP_KIND_ATTR] === 'label') return <SpLink {...props} />;
+    return <span>{props.children}</span>;
+  }
+  if (props.href?.startsWith('#sp-')) return <SpLink {...props} />; // forged chip shown literally
+  return <span>{props.children}</span>;
+}
+const PREVIEW_COMPONENTS = { a: PreviewLink, img: SpImage } as unknown as Components;
+
+export function SpMarkdown({ displayMd, citations, blocks, stats, phase: phaseIn, onCitationClick, unpaired = false, readOnlyLinks = false }: SpMarkdownProps) {
   const phase: SpPhase = unpaired && phaseIn === 'final' ? 'failed' : phaseIn;
   const ctx = useMemo<SpRenderContext>(
     () => ({ phase, citations: unpaired ? new Map() : new Map((citations ?? []).map((c) => [c.ordinal, c])), blocks: blocks ?? [], onCitationClick, unpaired }),
@@ -125,7 +137,7 @@ export function SpMarkdown({ displayMd, citations, blocks, stats, phase: phaseIn
           rehypePlugins={NO_REHYPE}
           remarkPlugins={REMARK as never}
           plugins={PLUGINS as never}
-          components={COMPONENTS}
+          components={readOnlyLinks ? PREVIEW_COMPONENTS : COMPONENTS}
         >
           {displayMd}
         </Streamdown>

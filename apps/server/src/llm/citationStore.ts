@@ -57,6 +57,13 @@ export function readCitations(db: Reader, ownerType: CitationOwnerType, ownerId:
     .where(and(eq(citationsTable.ownerType, ownerType), eq(citationsTable.ownerId, ownerId)))
     .orderBy(asc(citationsTable.ordinal))
     .all();
+  return citationDtos(db, rows, () => ownerPaperId(db, ownerType, ownerId));
+}
+
+type CitationRow = typeof citationsTable.$inferSelect;
+
+/** Convert the rows of one owner, in ordinal order. Only ambiguous equations need its paper's index. */
+export function citationDtos(db: Reader, rows: CitationRow[], paperOfOwner: () => string | null): Citation[] {
   if (rows.length === 0) return [];
   // Distinct ids: one equation cited many times is one bound variable (review B-R2-04).
   const eqIds = [...new Set(rows.map((c) => c.equationId).filter((x): x is string => x !== null))];
@@ -68,7 +75,7 @@ export function readCitations(db: Reader, ownerType: CitationOwnerType, ownerId:
   let index: Map<string, EquationIndexRow[]> | null = null;
   const rowsOf = (eqNumber: string): readonly EquationIndexRow[] => {
     if (index === null) {
-      const paperId = ownerPaperId(db, ownerType, ownerId);
+      const paperId = paperOfOwner();
       index = equationRowsByKey(paperId ? equationIndex(db, paperId) : []);
     }
     return index.get(eqNumberKey(eqNumber)) ?? [];

@@ -52,6 +52,15 @@ async function requestDefinition(server: ReturnType<typeof renderWithApi>['serve
 }
 
 describe('GlossaryTab', () => {
+  it('focuses the linked stored term after loading and never substitutes another row for a deleted ID', async () => {
+    const entries = [term('first', 'Alpha', 'manual'), term('second', 'Beta', 'manual')];
+    const first = renderWithApi(<GlossaryTab paperId={PAPER} focusTermId="second" />, glossaryApi(entries));
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-term-id')).toBe('second'));
+    first.unmount();
+    renderWithApi(<GlossaryTab paperId={PAPER} focusTermId="removed" />, glossaryApi(entries));
+    await screen.findByText('선택한 용어를 이 논문의 용어집에서 찾을 수 없습니다.');
+    expect(document.activeElement?.hasAttribute('data-term-id')).toBe(false);
+  });
   it('shows the origin as the server decided: llm "AI 제안", llm_edited "AI 제안 · 수정됨", manual "직접 추가"', async () => {
     renderWithApi(<GlossaryTab paperId={PAPER} />, glossaryApi([term('a', 'alpha', 'llm'), term('b', 'beta', 'llm_edited'), term('c', 'gamma', 'manual')]));
     const items = await screen.findAllByTestId('pn-glossary-item');

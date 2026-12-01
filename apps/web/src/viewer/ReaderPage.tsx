@@ -66,13 +66,17 @@ export function ReaderPage({ paperId }: { paperId: string }) {
     } else setPaperState(state);
   }, [paper.data, paperId, openPaper, setPaperState]);
 
-  // openPaper clears pending focus, so open a linked bibliography entry after the new paper is loaded.
-  const referenceId = new URLSearchParams(useSearch()).get('reference');
+  // openPaper clears pending focus. Resolve links by the saved row ID only after its paper loads.
+  const search = new URLSearchParams(useSearch());
+  const referenceId = search.get('reference');
+  const glossaryTermId = search.get('glossary');
   const focusPanel = useReaderStore(s => s.focusPanel);
   const loadedPaperId = paper.data?.id;
   useEffect(() => {
-    if (loadedPaperId === paperId && referenceId) focusPanel({ tab: 'references', referenceId });
-  }, [loadedPaperId, paperId, referenceId, focusPanel]);
+    if (loadedPaperId !== paperId) return;
+    if (glossaryTermId) focusPanel({ tab: 'glossary', glossaryTermId });
+    else if (referenceId) focusPanel({ tab: 'references', referenceId });
+  }, [loadedPaperId, paperId, glossaryTermId, referenceId, focusPanel]);
 
   const theme = useThemeStore((s) => s.theme);
   const tone = useThemeStore((s) => s.tone);

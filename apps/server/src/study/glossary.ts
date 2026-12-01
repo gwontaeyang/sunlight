@@ -12,19 +12,19 @@
 //   to the suggestion's after NFC + whitespace collapsing + trim → 'llm', else 'llm_edited'. Anything else → 'manual'.
 // - Term normalization (termNorm, the duplicate 409, the origin comparison) is the contracts' normalizeTerm only.
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq } from 'drizzle-orm';
-import type { GlossaryTermDto } from '@study-paper/shared/contracts/api';
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
+import type { GlossaryOtherPapersResponse, GlossaryTermDto } from '@study-paper/shared/contracts/api';
 import type { BlockError } from '@study-paper/shared/contracts/blocks';
-import { normalizeTerm, type Citation, type GlossaryOrigin, type ParsedBlocks } from '@study-paper/shared/contracts/domain';
+import { isPdfOnlyUpload, normalizeTerm, type Citation, type GlossaryOrigin, type ParsedBlocks } from '@study-paper/shared/contracts/domain';
 import { MAX_ANSWER_WORK, WorkBudget } from '@study-paper/shared/anchor/matchQuote';
 import { validateBlocks } from '@study-paper/shared/markup/blockSchemas';
 import { parseAnswer } from '@study-paper/shared/markup/parseAnswer';
 import { ISSUE_INPUT_TOO_LONG, parseBlocks } from '@study-paper/shared/markup/parseBlocks';
 import type { Db } from '../db/client';
-import { glossaryTerms, llmCalls, messages, papers, threads } from '../db/schema';
+import { citations, glossaryTerms, llmCalls, messages, papers, threads } from '../db/schema';
 import { HttpError, notFound } from '../deps';
 import { resolveCitations, type EquationIndexRow, type GroundingPages } from '../llm/citations';
-import { equationIndex, groundingPages, readCitations, writeCitations } from '../llm/citationStore';
+import { citationDtos, equationIndex, groundingPages, readCitations, writeCitations } from '../llm/citationStore';
 import type { RunTx } from '../llm/runContract';
 import { suggestionAvailable } from '../resultRetention';
 
@@ -82,12 +82,42 @@ type Reader = Db | RunTx;
 
 const normDef = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim();
 
-export function toTermDto(db: Reader, t: TermRow): GlossaryTermDto {
-  return { id: t.id, paperId: t.paperId, term: t.term, definitionKo: t.definitionKo, origin: t.origin, createdAt: t.createdAt, citations: readCitations(db, 'glossary_term', t.id) };
+export function toTermDto(db: Reader, t: TermRow, stored = readCitations(db, 'glossary_term', t.id)): GlossaryTermDto {
+  return { id: t.id, paperId: t.paperId, term: t.term, definitionKo: t.definitionKo, origin: t.origin, createdAt: t.createdAt, citations: stored };
 }
 
 export function listTerms(db: Db, paperId: string): GlossaryTermDto[] {
   return db.select().from(glossaryTerms).where(eq(glossaryTerms.paperId, paperId)).orderBy(asc(glossaryTerms.createdAt)).all().map((t) => toTermDto(db, t));
+}
+
+/** Look up the saved spelling in other live papers. Keys only select candidates, each result keeps its own evidence. */
+export function termsInOtherPapers(db: Db, termId: string): GlossaryOtherPapersResponse {
+  const source = db.select({ paperId: glossaryTerms.paperId, term: glossaryTerms.term }).from(glossaryTerms)
+    .innerJoin(papers, eq(papers.id, glossaryTerms.paperId))
+    .where(and(eq(glossaryTerms.id, termId), isNull(papers.deletingAt))).get();
+  if (!source) throw notFound('glossary term');
+
+  const matching = and(eq(glossaryTerms.termNorm, normalizeTerm(source.term)), ne(papers.id, source.paperId), isNull(papers.deletingAt));
+  const liveTerms = db.select({ term: glossaryTerms, paperTitle: papers.title, source: papers.source, structureSource: papers.structureSource })
+    .from(glossaryTerms).innerJoin(papers, eq(papers.id, glossaryTerms.paperId)).where(matching)
+    .orderBy(asc(papers.title), asc(papers.id), asc(glossaryTerms.id)).all();
+  if (!liveTerms.length) return { matches: [] };
+
+  // Fetch citation rows together without binding a placeholder for every matching term.
+  const ids = db.select({ id: glossaryTerms.id }).from(glossaryTerms).innerJoin(papers, eq(papers.id, glossaryTerms.paperId)).where(matching);
+  const rows = db.select().from(citations).where(and(eq(citations.ownerType, 'glossary_term'), inArray(citations.ownerId, ids)))
+    .orderBy(asc(citations.ownerId), asc(citations.ordinal)).all();
+  const byTerm = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const group = byTerm.get(row.ownerId);
+    if (group) group.push(row);
+    else byTerm.set(row.ownerId, [row]);
+  }
+  return { matches: liveTerms.map(({ term, paperTitle, source, structureSource }) => ({
+    paperTitle,
+    pdfOnly: isPdfOnlyUpload(source, structureSource),
+    term: toTermDto(db, term, citationDtos(db, byTerm.get(term.id) ?? [], () => term.paperId)),
+  })) };
 }
 
 /** Matches a definition (SP-Markup, markup + badge) against the paper: one work budget per definition. */

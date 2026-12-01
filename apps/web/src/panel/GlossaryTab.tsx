@@ -12,22 +12,31 @@
 //   ("버리기") first, so the edited text is never thrown away by a new request (review D-I10-03).
 // - GlossarySuggestions: the "용어 제안" buttons under AI answers (only where the server can see an AI source — the AI
 //   tab decides that by thread kind and answer position).
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { memo, useEffect, useRef, useState } from 'react';
 import type { GlossaryTermDto } from '@study-paper/shared/contracts/api';
-import type { BlockNode, GlossaryOrigin, ParsedBlocks, TermSuggestion } from '@study-paper/shared/contracts/domain';
+import type { BlockNode, ParsedBlocks, TermSuggestion } from '@study-paper/shared/contracts/domain';
 import { ApiError } from '../api/client';
 import { qk } from '../api/queryKeys';
 import { pairStored, StoredMarkup, useStoredPair } from '../markdown/renderStored';
 import { useReaderStore } from '../state/readerStore';
 import { usePanelApi } from './panelApi';
+import { scrollIntoViewSafe } from './structureNotice';
 import { isActive, useRunStream } from './useRunStream';
 
-export const ORIGIN_TEXT: Record<GlossaryOrigin, string> = { llm: 'AI 제안', llm_edited: 'AI 제안 · 수정됨', manual: '직접 추가' };
+import { CrossPaperGlossary, ORIGIN_TEXT } from './CrossPaperGlossary';
+export { ORIGIN_TEXT };
 const TERM_MAX = 200;
 const DEF_MAX = 4000;
 
 const saveError = (e: unknown) => (e instanceof ApiError && e.status === 409 ? '이미 있는 용어입니다' : '저장하지 못했습니다');
+
+function invalidateGlossary(qc: QueryClient, paperId: string) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: qk.glossary(paperId) }),
+    qc.invalidateQueries({ queryKey: qk.otherGlossaries }),
+  ]);
+}
 
 /** "용어 제안" buttons for an answer's <glossary> suggestions: pressing one stores it (glossary.create). */
 export function GlossarySuggestions({ paperId, suggestions, messageId, llmCallId }: { paperId: string; suggestions: readonly TermSuggestion[]; messageId: string; llmCallId: string | null }) {
@@ -40,7 +49,7 @@ export function GlossarySuggestions({ paperId, suggestions, messageId, llmCallId
     try {
       await client.call('glossary.create', { params: { id: paperId }, body: { term: s.term.slice(0, TERM_MAX), definitionKo: s.definition.slice(0, DEF_MAX), sourceMessageId: messageId, ...(llmCallId ? { llmCallId } : {}) } });
       setState((x) => ({ ...x, [s.term]: '용어집에 저장함' }));
-      void qc.invalidateQueries({ queryKey: qk.glossary(paperId) });
+      void invalidateGlossary(qc, paperId);
     } catch (e) {
       setState((x) => ({ ...x, [s.term]: saveError(e) }));
     }
@@ -64,11 +73,19 @@ export function GlossarySuggestions({ paperId, suggestions, messageId, llmCallId
   );
 }
 
-const TermItem = memo(function TermItem({ t, paperId }: { t: GlossaryTermDto; paperId: string }) {
+const TermItem = memo(function TermItem({ t, paperId, focusTick }: { t: GlossaryTermDto; paperId: string; focusTick: number }) {
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focusTick > 0) {
+      row.current?.focus({ preventScroll: true });
+      scrollIntoViewSafe(row.current);
+    }
+  }, [focusTick]);
   const client = usePanelApi();
   const qc = useQueryClient();
   const pair = useStoredPair(t.definitionKo ?? '', t.citations);
   const jumpToCitation = useReaderStore((s) => s.jumpToCitation);
+  const waitingForPdf = useReaderStore(s => focusTick > 0 && s.navigator === null) && t.citations.length > 0;
   const [editing, setEditing] = useState(false);
   const [term, setTerm] = useState(t.term);
   const [def, setDef] = useState(t.definitionKo ?? '');
@@ -76,7 +93,7 @@ const TermItem = memo(function TermItem({ t, paperId }: { t: GlossaryTermDto; pa
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const invalidate = () => qc.invalidateQueries({ queryKey: qk.glossary(paperId) });
+  const invalidate = () => invalidateGlossary(qc, paperId);
   const save = async () => {
     if (busyRef.current) return;
     setError(null);
@@ -106,7 +123,8 @@ const TermItem = memo(function TermItem({ t, paperId }: { t: GlossaryTermDto; pa
     }
   };
   return (
-    <li data-testid="pn-glossary-item" data-term-id={t.id} className="border-b border-gray-100 px-2 py-1.5 text-xs">
+    <li ref={row} tabIndex={-1} data-testid="pn-glossary-item" data-term-id={t.id}
+      className="border-b border-gray-100 px-2 py-1.5 text-xs focus:outline-2 focus:-outline-offset-2 focus:outline-sl-accent">
       <div className="flex flex-wrap items-center gap-1">
         <span data-testid="pn-glossary-term" className="font-medium text-gray-900">
           {t.term}
@@ -129,8 +147,12 @@ const TermItem = memo(function TermItem({ t, paperId }: { t: GlossaryTermDto; pa
           </div>
         </div>
       ) : (
-        t.definitionKo && <StoredMarkup parsed={pair.parsed} paired={pair.paired} onCitationClick={jumpToCitation} />
+        t.definitionKo && <fieldset className="min-w-0" disabled={waitingForPdf} aria-label="용어 정의와 출처">
+          <StoredMarkup parsed={pair.parsed} paired={pair.paired} onCitationClick={jumpToCitation} />
+          {waitingForPdf && <p role="status" className="text-sl-label text-sl-muted">PDF가 준비되면 인용 위치를 열 수 있습니다.</p>}
+        </fieldset>
       )}
+      {!editing && <CrossPaperGlossary term={t} />}
       {error && (
         <div data-testid="pn-glossary-error" className="text-red-700">
           {error}
@@ -190,7 +212,7 @@ function ManualAdd({ paperId }: { paperId: string }) {
       setTerm('');
       setDef('');
       setOpen(false);
-      await qc.invalidateQueries({ queryKey: qk.glossary(paperId) });
+      await invalidateGlossary(qc, paperId);
     } catch (e) {
       setError(saveError(e));
     } finally {
@@ -317,7 +339,7 @@ function DefineRequest({ paperId, preset }: { paperId: string; preset: { term: s
       run.reset();
       // The save ends with glossary.create (the finally below): the list refetch is not waited for, so "저장 중" and
       // the held / disabled "정의 요청" do not outlast "저장했습니다" (review D-FX2R3-02).
-      void qc.invalidateQueries({ queryKey: qk.glossary(paperId) });
+      void invalidateGlossary(qc, paperId);
     } catch (e) {
       setError(saveError(e));
       // A request held during a failed save of an edited draft stays held for that draft (save or discard first).
@@ -434,7 +456,7 @@ function DefineRequest({ paperId, preset }: { paperId: string; preset: { term: s
   );
 }
 
-export function GlossaryTab({ paperId }: { paperId: string }) {
+export function GlossaryTab({ paperId, focusTermId, focusNonce = 1 }: { paperId: string; focusTermId?: string; focusNonce?: number }) {
   const client = usePanelApi();
   const pendingAction = useReaderStore((s) => s.pendingAction);
   const consumeAction = useReaderStore((s) => s.consumeAction);
@@ -456,10 +478,12 @@ export function GlossaryTab({ paperId }: { paperId: string }) {
       <DefineRequest paperId={paperId} preset={preset} />
       <ManualAdd paperId={paperId} />
       {q.isError && <div className="text-xs text-red-700">용어집을 불러오지 못했습니다</div>}
+      {q.isSuccess && focusTermId && !terms.some(t => t.id === focusTermId) &&
+        <p role="status" className="text-sl-label text-sl-muted">선택한 용어를 이 논문의 용어집에서 찾을 수 없습니다.</p>}
       {q.isSuccess && terms.length === 0 && <div className="text-xs text-gray-500">용어집이 비어 있습니다</div>}
       <ul data-testid="pn-glossary-list">
         {terms.map((t) => (
-          <TermItem key={t.id} t={t} paperId={paperId} />
+          <TermItem key={t.id} t={t} paperId={paperId} focusTick={t.id === focusTermId ? focusNonce : 0} />
         ))}
       </ul>
     </div>

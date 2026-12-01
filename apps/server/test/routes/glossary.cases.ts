@@ -44,6 +44,15 @@ export const cases: RouteCase[] = [
   },
   { route: 'glossary.list', name: 'unknown paper', expect: 'not_found', params: { id: MISSING } },
   {
+    route: 'glossary.otherPapers',
+    name: 'a saved term in only the source paper has no library matches',
+    expect: 'ok',
+    setup: ctx => termOnSeed(ctx),
+    params: ctx => ({ id: ctx.vars.termId! }),
+    check: r => expect(r.json).toEqual({ matches: [] }),
+  },
+  { route: 'glossary.otherPapers', name: 'unknown source term', expect: 'not_found', params: { id: MISSING } },
+  {
     route: 'glossary.define',
     name: 'a suggestion for the requested term (stored as the run result, not as a term)',
     expect: 'ok',

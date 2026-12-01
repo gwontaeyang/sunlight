@@ -71,6 +71,7 @@ export const ROUTES = [
   { id: 'cards.generate', method: 'POST', path: '/papers/:id/cards/:kind/generate', response: 'sse' },
   { id: 'cardItems.patch', method: 'PATCH', path: '/card-items/:id', response: 'json' },
   { id: 'glossary.list', method: 'GET', path: '/papers/:id/glossary', response: 'json' },
+  { id: 'glossary.otherPapers', method: 'GET', path: '/glossary/:id/other-papers', response: 'json' },
   { id: 'glossary.create', method: 'POST', path: '/papers/:id/glossary', response: 'json' },
   { id: 'glossary.define', method: 'POST', path: '/papers/:id/glossary/define', response: 'sse' },
   { id: 'glossary.patch', method: 'PATCH', path: '/glossary/:id', response: 'json' },

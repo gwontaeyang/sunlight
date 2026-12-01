@@ -75,6 +75,7 @@ const APPENDIX_A: Record<string, [owner: 'A' | 'B' | 'supervisor', milestone: 0 
   'POST /papers/:id/cards/:kind/generate': ['B', 2],
   'PATCH /card-items/:id': ['B', 2],
   'GET /papers/:id/glossary': ['B', 2],
+  'GET /glossary/:id/other-papers': ['B', 3],
   'POST /papers/:id/glossary': ['B', 2],
   'POST /papers/:id/glossary/define': ['B', 2],
   'PATCH /glossary/:id': ['B', 2],

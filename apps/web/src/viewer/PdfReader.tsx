@@ -246,13 +246,18 @@ function ReaderViewer({ paperId, pdfDocument, initialPosition }: { paperId: stri
 
   // Navigator for D (jumps, back) and e2e handles.
   useEffect(() => {
+    if (!viewer) return;
     const nav = createNavigator({ getViewer, getStructure: () => structureRef.current, beforeJump, back: goBack });
-    registerNavigator(nav);
+    // The PDF metadata and its page count can appear before pdf.js has built its page views.
+    const ready = () => registerNavigator(nav);
+    viewer.eventBus.on('pagesinit', ready);
+    if (viewer.pagesCount > 0) ready();
     exposeForE2e('__spReader', useReaderStore);
     return () => {
+      viewer.eventBus.off('pagesinit', ready);
       if (useReaderStore.getState().navigator === nav) registerNavigator(null);
     };
-  }, [registerNavigator, getViewer, beforeJump, goBack]);
+  }, [viewer, registerNavigator, getViewer, beforeJump, goBack]);
 
   // A review card carries the persisted highlight id, including after the reader remounts.
   useEffect(() => {

@@ -15,4 +15,5 @@ export const qk = {
   progress: (paperId: string) => ['progress', paperId] as const,
   cards: (paperId: string) => ['cards', paperId] as const,
   glossary: (paperId: string) => ['glossary', paperId] as const,
+  otherGlossaries: ['papers', 'otherGlossaries'] as const,
 } as const;

@@ -13,6 +13,7 @@ export interface PanelFocus {
   tab: PanelTab;
   referenceOrdinal?: number;
   referenceId?: string;
+  glossaryTermId?: string;
   equationId?: string;
   highlightId?: string;
   noteId?: string;

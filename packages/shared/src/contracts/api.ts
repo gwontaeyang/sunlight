@@ -658,6 +658,10 @@ export const PatchCardItemRequest = z.object({ confirmed: z.boolean(), userNote:
 /** definitionKo: SP-Markup source text; the web renders it with parseAnswer (citations are the server's matching). */
 export const GlossaryTermDto = z.object({ id: IdSchema, paperId: IdSchema, term: z.string(), definitionKo: NullableString, origin: GlossaryOrigin, createdAt: EpochMsSchema, citations: z.array(CitationSchema) });
 export const ListGlossaryResponse = z.object({ terms: z.array(GlossaryTermDto) });
+/** Each definition and its stored citations belong to the named paper. Matching spellings can have different meanings. */
+export const GlossaryOtherPapersResponse = z.object({
+  matches: z.array(z.object({ paperTitle: z.string(), pdfOnly: z.boolean(), term: GlossaryTermDto })),
+});
 /** glossary.create stores a term the user typed or accepted (JSON). glossary.define asks the model (SSE run;
  * the suggestion is stored only when the user then calls glossary.create). Strict: unknown fields (citations,
  * origin, status …) are a 400 — the client cannot send grounding state; the server re-parses and matches (D9). */
@@ -769,6 +773,7 @@ export const API_SCHEMAS = {
   'cards.generate': { params: CardsGenerateParams, body: GenerateCardRequest, response: null },
   'cardItems.patch': { params: IdParams, body: PatchCardItemRequest, response: CardItemDto },
   'glossary.list': { params: IdParams, response: ListGlossaryResponse },
+  'glossary.otherPapers': { params: IdParams, response: GlossaryOtherPapersResponse },
   'glossary.create': { params: IdParams, body: CreateGlossaryRequest, response: GlossaryTermDto },
   'glossary.define': { params: IdParams, body: DefineGlossaryRequest, response: null },
   'glossary.patch': { params: IdParams, body: PatchGlossaryRequest, response: GlossaryTermDto },
@@ -834,6 +839,7 @@ export type PaperCardDto = z.infer<typeof PaperCardDto>;
 export type GlossaryTermDto = z.infer<typeof GlossaryTermDto>;
 export type ListCardsResponse = z.infer<typeof ListCardsResponse>;
 export type ListGlossaryResponse = z.infer<typeof ListGlossaryResponse>;
+export type GlossaryOtherPapersResponse = z.infer<typeof GlossaryOtherPapersResponse>;
 export type UpgradeStructureResponse = z.infer<typeof UpgradeStructureResponse>;
 export type NoteDto = z.infer<typeof NoteDto>;
 export type ProgressDto = z.infer<typeof ProgressDto>;

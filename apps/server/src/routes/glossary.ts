@@ -1,11 +1,11 @@
-// Owner B. Routes: 'glossary.list', 'glossary.create', 'glossary.define', 'glossary.patch', 'glossary.delete'
+// Owner B. Routes: 'glossary.list', 'glossary.otherPapers', 'glossary.create', 'glossary.define', 'glossary.patch', 'glossary.delete'
 // (PLAN_M2 3.4 rule 6, D9, D29). The term logic is study/glossary.ts.
 // glossary.define is a run (task glossary_define): request id first (rule 1a) → paper (404) and readiness (409) →
 // runTask; its suggestion is stored as the run's result, never as a term — the user stores it with glossary.create.
 import { eq } from 'drizzle-orm';
 import { papers } from '../db/schema';
 import { HttpError, notFound, routeBody, routeJson, routeParams, type RouteModule } from '../deps';
-import { createTerm, defineIdentity, deleteTerm, listTerms, patchTerm } from '../study/glossary';
+import { createTerm, defineIdentity, deleteTerm, listTerms, patchTerm, termsInOtherPapers } from '../study/glossary';
 import { streamRun } from './threads';
 
 /**
@@ -29,6 +29,11 @@ export const glossaryRoutes: RouteModule = (deps) => {
       const { id: paperId } = routeParams(c, 'glossary.list');
       livePaper(paperId);
       return routeJson(c, 'glossary.list', { terms: listTerms(deps.db, paperId) });
+    },
+    'glossary.otherPapers': (c) => {
+      const { id } = routeParams(c, 'glossary.otherPapers');
+      const result = deps.sqlite.transaction(() => termsInOtherPapers(deps.db, id))();
+      return routeJson(c, 'glossary.otherPapers', result);
     },
 
     'glossary.create': async (c) => {
