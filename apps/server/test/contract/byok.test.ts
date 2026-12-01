@@ -73,7 +73,11 @@ async function collect(stream: AsyncIterable<LlmEvent>) {
   for await (const event of stream) events.push(event);
   return events;
 }
-function response(reason = 'end_turn', stop = true, model: string = API_MODELS.opus, text = 'Answer') {
+type ReportedPricing = { service_tier?: string | null; inference_geo?: string | null };
+function response(
+  reason = 'end_turn', stop = true, model: string = API_MODELS.opus, text = 'Answer',
+  pricing: ReportedPricing = { service_tier: 'standard', inference_geo: 'global' },
+) {
   const chunks = [
     {
       type: 'message_start',
@@ -84,6 +88,7 @@ function response(reason = 'end_turn', stop = true, model: string = API_MODELS.o
         model,
         content: [],
         usage: {
+          ...pricing,
           input_tokens: 10,
           output_tokens: 0,
           cache_creation_input_tokens: 9,
@@ -103,6 +108,23 @@ function response(reason = 'end_turn', stop = true, model: string = API_MODELS.o
   });
 }
 describe('c2 SDK requests and billing', () => {
+  it.each([
+    ['both missing', {}],
+    ['missing tier', { inference_geo: 'global' }],
+    ['null tier', { service_tier: null, inference_geo: 'global' }],
+    ['different tier', { service_tier: 'priority', inference_geo: 'global' }],
+    ['missing region', { service_tier: 'standard' }],
+    ['null region', { service_tier: 'standard', inference_geo: null }],
+    ['different region', { service_tier: 'standard', inference_geo: 'us' }],
+  ] as const)('retains the full reservation when the reported price is unverifiable (%s)', async (_case, pricing) => {
+    const f = await fixture(async () => response('end_turn', true, API_MODELS.opus, 'Answer', pricing));
+    writeSettings(f.sqlite, { 'llm.monthlyLimitMicroUsd': worstCharge(API_MODELS.opus) });
+    const events = await collect(f.adapter.run(request('unverified-price')));
+    expect(events.map((event) => event.type)).toEqual(['error']);
+    expect(events[0]).toMatchObject({ code: 'api_error' });
+    expect(f.sqlite.prepare('SELECT status, held, spent FROM api_charges WHERE callId=?').get('unverified-price'))
+      .toEqual({ status: 'partial', held: worstCharge(API_MODELS.opus), spent: 0 });
+  });
   it('sends the selection-question JSON schema to the official SDK without a paper prefix', async () => {
     const { SELECTION_QUESTIONS_SCHEMA } = await import('../../src/study/selectionQuestions');
     const text = JSON.stringify({ cards: [{ type: 'why', frontMd: 'Why?', backMd: 'A', evidence: 'A' }] });

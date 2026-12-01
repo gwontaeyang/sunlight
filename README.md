@@ -115,7 +115,7 @@ Open **설정** (Settings) from the library or reader to choose how Sunlight rea
 2. **Save your key.** Paste your `sk-ant-api03-…` key into the field and click **키 저장**. It is stored only on this computer, and the screen then shows **등록됨 · ••••••••**. Click **키 확인** to confirm model access — that check generates no answer — or **키 삭제** to remove the key.
 3. **Set a monthly cap.** Enter a USD amount under **API 월 상한** and click **상한 저장** ($20 is suggested). You must save a cap before the first API question.
 
-**이번 달 사용량** shows subscription tokens, API spending, and amounts held for unfinished requests; if a connection drops before usage arrives, the hold stays in place. The cap and these estimates cover this installation only — check your Anthropic account for actual charges. We tested the SDK with a simulated provider; live authentication and billing are unverified.
+**이번 달 사용량** shows subscription tokens, API spending, and amounts held for unfinished requests; a dropped connection can leave a hold. Sunlight also keeps the full reservation if the API response does not confirm both standard pricing and global inference. The cap and these estimates cover this installation only — check your Anthropic account for actual charges. We tested the SDK with a simulated provider; live authentication and billing are unverified.
 
 ## Data and privacy
 
