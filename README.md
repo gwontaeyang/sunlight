@@ -26,7 +26,7 @@ npm run build
 npm run start:user -- --user-data
 ```
 
-Open the library and paste in an arXiv ID, or drop a local PDF (up to 50 MiB) beside the import box. Once the paper is there, you can read, highlight, and take notes before setting up AI. Press **Ctrl+C** in the terminal when you're done. [Open Sunlight](http://127.0.0.1:4310/)
+Open the library and paste in an arXiv ID, or drop one or more local PDFs beside the import box. Each file can be up to 50 MiB. Sunlight imports them in order and shows which files were saved, which were duplicates, and which failed. Once the paper is there, you can read, highlight, and take notes before setting up AI. Press **Ctrl+C** in the terminal when you're done. [Open Sunlight](http://127.0.0.1:4310/)
 
 If the default port is busy, run `SP_PORT=4595 npm run start:user -- --user-data` and open the alternate address. [Open port 4595](http://127.0.0.1:4595/)
 

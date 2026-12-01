@@ -72,7 +72,13 @@ async function ingestUpload(deps: AppDeps, request: Request): Promise<ApiRespons
   let published = false;
   try {
     const pdfFile = join(stage, PDF_FILE);
-    const pdf = await writeAtomic({ tmpDir: stage, dest: pdfFile, chunks: bodyChunks(request.body, signal), maxBytes: LIMITS.uploadBytes, magic: PDF_MAGIC, signal });
+    const pdf = await writeAtomic({ tmpDir: stage, dest: pdfFile, chunks: bodyChunks(request.body, signal), maxBytes: LIMITS.uploadBytes, magic: PDF_MAGIC, signal })
+      .catch((err: unknown) => {
+        // Here the signature is the only PDF-content check. Later PDF parser failures keep their own error.
+        if (err instanceof IngestError && err.code === 'invalid_pdf')
+          throw new HttpError(400, 'validation', 'The file is missing its PDF signature.', 'invalid_pdf_signature');
+        throw err;
+      });
     const existing = existingUpload(deps, pdf.sha256);
     if (existing) return existing;
     const bytes = await readFile(pdfFile);

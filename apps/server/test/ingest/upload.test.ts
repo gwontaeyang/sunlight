@@ -92,7 +92,12 @@ describe('local PDF upload', () => {
       expect((await upload(bytes, invalid)).status, invalid).toBe(400);
     }
     expect((await upload(bytes, 'file.pdf', 'text/plain')).status).toBe(415);
-    for (const bad of ['plain text', '%PDF-1.7\nnot a PDF']) expect((await upload(Buffer.from(bad))).status).toBe(400);
+    const wrongHeader = await upload(Buffer.from('plain text'));
+    expect(wrongHeader.status).toBe(400);
+    expect(JSON.parse(wrongHeader.text).error.details).toBe('invalid_pdf_signature');
+    const unreadable = await upload(Buffer.from('%PDF-1.7\nnot a PDF'));
+    expect(unreadable.status).toBe(400);
+    expect(JSON.parse(unreadable.text).error.details).toBeUndefined();
     expect(readdirSync(s.deps.paths.tmpDir)).toEqual([]);
     expect(readdirSync(s.deps.paths.papersDir)).toEqual([]);
   });

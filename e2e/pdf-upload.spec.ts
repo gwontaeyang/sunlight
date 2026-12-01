@@ -64,6 +64,39 @@ test('rejects a renamed non-PDF through the real upload route; an unsupported ex
   expect(seen).toEqual(['POST']);
 });
 
+test('imports multiple local PDFs in order and reports a bad header and a renamed copy separately', async ({ page, baseURL }) => {
+  const first = Buffer.from(await makeUploadPdf({ subject: randomUUID() }));
+  const last = Buffer.from(await makeUploadPdf({ subject: randomUUID() }));
+  const created: string[] = [];
+  const responses: Promise<void>[] = [];
+  await page.goto('/');
+  page.on('response', response => {
+    if (new URL(response.url()).pathname !== '/api/papers/upload' || !response.ok()) return;
+    responses.push(response.json().then(result => {
+      if (!result.existing) created.push(result.paperId);
+    }));
+  });
+  try {
+    await page.getByTestId('rd-upload-file').setInputFiles([
+      { name: 'first.pdf', mimeType: 'application/pdf', buffer: first },
+      { name: 'invalid.pdf', mimeType: 'application/pdf', buffer: Buffer.from('plain text') },
+      { name: 'copy.pdf', mimeType: 'application/pdf', buffer: first },
+      { name: 'last.pdf', mimeType: 'application/pdf', buffer: last },
+    ]);
+    const rows = page.getByTestId('rd-upload-result');
+    await expect(rows.nth(3)).toHaveAttribute('data-state', 'saved');
+    await expect(rows.nth(0)).toHaveAttribute('data-state', 'saved');
+    await expect(rows.nth(1)).toContainText('%PDF-');
+    await expect(rows.nth(2)).toHaveAttribute('data-state', 'duplicate');
+    await Promise.all(responses);
+    expect(created).toHaveLength(2);
+    for (const id of created) await expect(page.locator(`[data-paper-id="${id}"]`)).toBeVisible();
+  } finally {
+    await Promise.all(responses);
+    for (const id of created) await removeNew(baseURL!, id);
+  }
+});
+
 for (const theme of ['light', 'dark'] as const) {
   test(`${theme}: import a synthetic local PDF, read its estimated outline and retain reading progress without confirmed claims`, async ({ page, baseURL }, info) => {
     const id = (key: string) => page.getByTestId(key);
