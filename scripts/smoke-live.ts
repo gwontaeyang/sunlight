@@ -126,7 +126,7 @@ async function call(name: string, prefix: LlmRunRequest['prefix'], taskText: str
     }
   } else if (t.type === 'error') {
     console.log(`[${name}] error ${t.code}: ${t.message} (${r.ms} ms)${(t as CliErrorEvent).detail && t.code !== 'cli_error' ? ` detail=${(t as CliErrorEvent).detail}` : ''}`);
-    if (t.code === 'rate_limited') report(1);
+    if (t.code === 'rate_limited' || t.code === 'persist_failed') report(1);
     // the ledger refused the spawn (cap, STOP, lock): stop and report; the lock / STOP files are left alone
     if (t.code === 'budget_exhausted' || t.code === 'ledger_locked') {
       console.log(`[${name}] ledger refused the call (${t.code}) → stopping; ledger state ${JSON.stringify(readLiveLedger(ledger).used)}`);

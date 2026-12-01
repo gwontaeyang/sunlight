@@ -34,7 +34,7 @@
 // directory is used from one host / one PID namespace.
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { RateLimitInfo } from '@study-paper/shared/contracts/domain';
 import { ModelAlias, type TaskId } from '@study-paper/shared/contracts/tasks';
@@ -242,6 +242,7 @@ export function initLiveLedger(dir: string, caps: LiveCaps): void {
 export function guardLiveRun<T>(model: ModelAlias, info: { runId: string; task: TaskId }, spawnFn: () => T, opts: { lockWaitMs?: number; expectedCaps?: LiveCaps } = {}): { ok: true; value: T } | { ok: false; reason: LiveRefusal } {
   const dir = ledgerDir();
   if (!dir) return opts.expectedCaps ? { ok: false, reason: 'no_caps' } : { ok: true, value: spawnFn() };
+  if (failedStops.has(resolve(dir))) return { ok: false, reason: 'stopped' };
   let lock: LockToken | null;
   try {
     lock = acquireLock(dir, opts.lockWaitMs ?? LEDGER_LOCK_WAIT_MS);
@@ -270,6 +271,9 @@ export function guardLiveRun<T>(model: ModelAlias, info: { runId: string; task: 
 // stop
 
 const retries = new Map<string, NodeJS.Timeout>();
+// A disk error cannot withdraw a stop. Keep the first reason for this ledger for the
+// lifetime of the process, including while the directory itself is unreadable.
+const failedStops = new Map<string, string>();
 let lifecycleSignal: AbortSignal | undefined;
 
 /** index.ts binds the server lifecycle: pending STOP confirmation retries end when it aborts. */
@@ -316,13 +320,28 @@ function confirmStop(dir: string, reason: string, waitMs: number): boolean {
  *    exists (whoever wrote it) or the bound lifecycle aborts; one retry per process and directory.
  */
 export function stopLiveLedger(dir: string, reason: string, opts: { lockWaitMs?: number } = {}): { status: 'stopped' | 'stop_pending' } {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeOnce(join(dir, F.stopRequested), reason);
-  if (confirmStop(dir, reason, opts.lockWaitMs ?? LEDGER_LOCK_WAIT_MS)) return { status: 'stopped' };
+  dir = resolve(dir);
+  reason = failedStops.get(dir) ?? reason;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeOnce(join(dir, F.stopRequested), reason);
+    if (confirmStop(dir, reason, opts.lockWaitMs ?? LEDGER_LOCK_WAIT_MS)) return { status: 'stopped' };
+  } catch (error) {
+    failedStops.set(dir, reason);
+    scheduleStopRetry(dir, reason);
+    throw error;
+  }
+  scheduleStopRetry(dir, reason);
+  return { status: 'stop_pending' };
+}
+
+function scheduleStopRetry(dir: string, reason: string): void {
   if (!retries.has(dir) && !lifecycleSignal?.aborted) {
     const t = setInterval(() => {
       let done = false;
       try {
+        // An earlier write may have failed before it published the first marker.
+        writeOnce(join(dir, F.stopRequested), reason);
         done = confirmStop(dir, reason, 0);
       } catch {
         done = false;
@@ -335,7 +354,6 @@ export function stopLiveLedger(dir: string, reason: string, opts: { lockWaitMs?:
     t.unref();
     retries.set(dir, t);
   }
-  return { status: 'stop_pending' };
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -437,7 +455,7 @@ function recordRateWarning(dir: string, source: RateWarningRecord['source'], r: 
 }
 
 /**
- * Passes every event through unchanged; with SP_LIVE_LEDGER set it also stops the ledger on (1) a rate_limit event
+ * With SP_LIVE_LEDGER set, stops the ledger on (1) a rate_limit event
  * whose status is not 'allowed' — at once, before any terminal — and (2) a terminal rate_limited error or a result
  * whose rateLimit status is not 'allowed'. Calling stop twice in one run is fine (idempotent).
  * Exception (결정 26): with a valid ALLOW_RATE_WARNING in the ledger (read at each such event), a status of exactly
@@ -445,7 +463,8 @@ function recordRateWarning(dir: string, source: RateWarningRecord['source'], r: 
  * several, e.g. a seven_day and a five_hour warning), and one for the result only when no event of the run was recorded
  * (the result repeats the last event's state). `utilization` is the seven-day window's value whatever the
  * rateLimitType. A warning that cannot be recorded stops the ledger as without the approval. 'rejected', any other status
- * and a terminal rate_limited error stop as above. `info.runId` only labels the record.
+ * and a terminal rate_limited error stop as above. `info.runId` only labels the record. Events pass through
+ * unchanged on successful writes. An unrecorded stop is delivered to the runner as a persist_failed terminal.
  */
 export function watchLiveRun(events: AsyncIterable<LlmEvent>, info: { runId?: string } = {}): AsyncIterable<LlmEvent> {
   const dir = ledgerDir();
@@ -473,6 +492,13 @@ export function watchLiveRun(events: AsyncIterable<LlmEvent>, info: { runId?: st
       } catch (e) {
         console.error(`[liveLedger] could not record the stop: ${(e as Error).message}`);
       }
+      // Let a running child finish. Report the stop via its single terminal even if
+      // the runner is in another process and cannot see either marker on disk.
+      // A refused spawn or model-check error may also be caused by an unrecorded stop.
+      if ((ev.type === 'result' || ev.type === 'error') && failedStops.has(resolve(dir))) {
+        yield { type: 'error', code: 'persist_failed', message: 'live ledger stop could not be recorded', retryable: false, partialText: ev.type === 'error' ? ev.partialText : '' };
+        return;
+      }
       yield ev;
     }
   })();
@@ -494,7 +520,8 @@ function readStopMarker(dir: string, name: string, entries: readonly string[]): 
 }
 
 /** Pass expectedCaps for a verdict: a missing directory or missing, unreadable or different caps throws.
- * The inspection CLI can still display uninitialised ledgers without making a verdict. */
+ * The inspection CLI can still display uninitialised ledgers without making a verdict. In the process
+ * that witnessed an unsuccessful write, stopRequested also reflects the pending in-memory stop. */
 export function readLiveLedger(dir: string, expectedCaps?: LiveCaps): {
   caps: LiveCaps | null;
   used: { total: number; perModel: Record<string, number> };
@@ -512,7 +539,7 @@ export function readLiveLedger(dir: string, expectedCaps?: LiveCaps): {
     else if ((ModelAlias.options as readonly string[]).includes(m[1]!)) perModel[m[1]!] = (perModel[m[1]!] ?? 0) + 1;
   }
   const stopped = readStopMarker(dir, F.stop, entries);
-  const stopRequested = readStopMarker(dir, F.stopRequested, entries);
+  const stopRequested = readStopMarker(dir, F.stopRequested, entries) ?? failedStops.get(resolve(dir)) ?? null;
   const caps = expectedCaps ? loadCaps(dir) : readCaps(dir);
   if (expectedCaps && (!caps || capsKey(caps) !== capsKey(expectedCaps))) throw new Error(`${F.caps} differs from the expected live caps`);
   return { caps, used: { total, perModel }, stopped, stopRequested, lock: holderOf(readText(join(dir, F.lock))) };

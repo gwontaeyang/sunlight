@@ -2,7 +2,7 @@
 // Real spawns are counted with the fake CLI (onSpawn); concurrency, crash, STOP and lock cases run in separate
 // processes (test/fixtures/ledger-probe.ts). Order is asserted with the events file, never with wall-clock time.
 // SP_LIVE_LEDGER is set inside each in-process test and removed afterwards (vitestSetup clears the shell's value).
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LlmEvent } from '../../src/llm/adapter';
@@ -210,6 +210,53 @@ describe('rate-limit warning exception (ALLOW_RATE_WARNING, 결정 26)', () => {
     return seen;
   }
   const stopState = (dir: string) => ({ stop: existsSync(join(dir, 'STOP')), requested: existsSync(join(dir, 'STOP_REQUESTED')), reason: readLiveLedger(dir).stopped });
+
+  it.each(['rate event', 'result', 'terminal error'])('a failed STOP_REQUESTED write on a %s stops the caller and still blocks the next spawn after I/O recovers', async (trigger) => {
+    const caps = { total: 3, perModel: { haiku: 3 } };
+    const dir = ledger(caps);
+    reserve(dir, 'haiku', 1);
+    async function* otherRun() { yield result('allowed'); }
+    const other = watchLiveRun(otherRun())[Symbol.asyncIterator]();
+    const original = dir + '.stored';
+    renameSync(dir, original);
+    writeFileSync(dir, 'temporarily unavailable'); // deterministic on root CI as well
+    async function* events(): AsyncGenerator<LlmEvent> {
+      if (trigger === 'rate event') {
+        yield { type: 'rate_limit', rateLimit: rl('rejected') };
+        yield result('allowed'); // the CLI ultimately reports success
+      } else if (trigger === 'result') {
+        yield result('rejected');
+      } else {
+        yield { type: 'error', code: 'rate_limited', message: 'limited', retryable: false, partialText: '' };
+      }
+    }
+    const seen: LlmEvent[] = [];
+    try {
+      for await (const e of watchLiveRun(events())) seen.push(e);
+    } finally {
+      unlinkSync(dir);
+      renameSync(original, dir);
+    }
+    expect(seen.filter(e => e.type === 'error' || e.type === 'result')).toEqual([
+      { type: 'error', code: 'persist_failed', message: 'live ledger stop could not be recorded', retryable: false, partialText: '' },
+    ]);
+    expect(existsSync(join(dir, 'STOP_REQUESTED'))).toBe(false);
+    const reason = trigger === 'terminal error' ? 'rate_limited' : 'rate_limit: rejected';
+    expect(readLiveLedger(dir, caps)).toMatchObject({ stopRequested: reason, used: { total: 1, perModel: { haiku: 1 } } });
+    // Another caller whose child was already running must also learn about the failed stop.
+    expect((await other.next()).value).toMatchObject({ type: 'error', code: 'persist_failed' });
+    expect((await other.next()).done).toBe(true);
+    process.env.SP_LIVE_LEDGER = dir + '/.';
+    const next = await collect({ claudeBin: fakeClaudeBin(tempDir()), cwd: tempDir() }, makeRequest());
+    expect(next.pids).toEqual([]);
+    expect(next.terminal).toMatchObject({ type: 'error', code: 'persist_failed' });
+    expect(readLiveLedger(dir).used.total).toBe(1);
+    process.env.SP_LIVE_LEDGER = ledger(caps); // an independently approved ledger still works
+    expect(guardLiveRun('haiku', { runId: 'other-ledger', task: 'chat' }, noop).ok).toBe(true);
+    await waitFor(() => existsSync(join(dir, 'STOP')), 'retry to persist both stop markers');
+    expect(readFileSync(join(dir, 'STOP_REQUESTED'), 'utf8')).toBe(reason);
+    expect(readFileSync(join(dir, 'STOP'), 'utf8')).toBe(reason);
+  });
 
   it('approval + allowed_warning (event, then the result carrying it): no STOP, one warning line (the event) with status, utilization, resetsAt and runId', async () => {
     const dir = ledger({ total: 5, perModel: { haiku: 5 } });

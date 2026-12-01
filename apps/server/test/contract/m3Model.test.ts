@@ -1,11 +1,12 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkManagedModelSettings, initCampaign, readCampaign } from '../../src/security/m3Campaign';
-import { childEnv } from '../../src/llm/claudeCli';
+import { childEnv, ClaudeCliAdapter } from '../../src/llm/claudeCli';
+import type { LlmEvent } from '../../src/llm/adapter';
 import { collect, makeRequest, writeScript } from '../llm/fakeCli';
 import { tempDir } from '../helpers/tmp';
-import { REPO_ROOT, runProbe } from '../helpers/proc';
+import { REPO_ROOT, runProbe, waitFor } from '../helpers/proc';
 
 const pins = { haiku:'claude-haiku-4-5', opus:'claude-opus-4-6', sonnet:'claude-sonnet-4-5' };
 afterEach(() => vi.unstubAllEnvs());
@@ -44,6 +45,37 @@ describe('campaign CLI model verification', () => {
     expect(first.pids).toHaveLength(1);
     expect(readCampaign(campaign)).toMatchObject({ stopped: 'model_mismatch', final: { used: { total: 1 } } });
     expect((await collect(opts, makeRequest({ model: 'opus' }))).pids).toEqual([]);
+  });
+
+  it('reports a campaign stop-write failure instead of a timeout when the model cannot be verified', async () => {
+    const root = tempDir();
+    const campaign = join(root, 'campaign');
+    const ledger = join(campaign, 'final');
+    initCampaign(campaign, pins);
+    vi.stubEnv('SP_M3_CAMPAIGN', campaign);
+    vi.stubEnv('SP_M3_PHASE', 'final');
+    vi.stubEnv('SP_LIVE_LEDGER', ledger);
+    const req = makeRequest({ model: 'opus' });
+    req.timeouts = { ...req.timeouts, startupMs: 200 };
+    const adapter = new ClaudeCliAdapter({
+      claudeBin: writeScript(root, 'no-init', 'cat >/dev/null; exec sleep 10'), cwd: root,
+      onSpawn: () => {
+        renameSync(ledger, ledger + '.stored');
+        writeFileSync(ledger, 'temporarily unavailable');
+      },
+    });
+    const events: LlmEvent[] = [];
+    try {
+      for await (const e of adapter.run(req)) events.push(e);
+    } finally {
+      if (existsSync(ledger + '.stored')) {
+        unlinkSync(ledger);
+        renameSync(ledger + '.stored', ledger);
+      }
+    }
+    expect(events).toEqual([{ type: 'error', code: 'persist_failed', message: 'live ledger stop could not be recorded', retryable: false, partialText: '' }]);
+    expect(readCampaign(campaign)).toMatchObject({ stopped: 'model_mismatch', final: { used: { total: 1 } } });
+    await waitFor(() => existsSync(join(ledger, 'STOP')), 'durable model mismatch stop');
   });
 
   it.each(['ok','dated','wrong-init','missing-init-model','wrong-result','wrong-usage'] as const)('%s: real adapter, synthetic child and durable judgement', async (scenario) => {
