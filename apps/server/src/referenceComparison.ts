@@ -5,27 +5,13 @@ import type { Db } from './db/client';
 import { paperReferences as refs, papers } from './db/schema';
 import { HttpError, notFound } from './deps';
 import { parseArxivInput } from './ingest/arxivId';
-import { doiOf } from './ingest/doi';
+import { canonicalDoi } from '@study-paper/shared/bibliographic-ids';
 
 type Result = ApiResponse<'references.compare'>;
 type Entry = Result['common'][number]['current'][number];
 type Reason = Result['unresolved'][number]['reason'];
 type Match = Result['common'][number]['matchedBy'];
 type Identity = { doi: string | null; arxiv: string | null; version: number | null; conflict: boolean };
-
-function canonicalDoi(input: string | null): string | null {
-  if (!input) return null;
-  let s = input.trim();
-  const prefix = /^https?:\/\/(?:dx\.)?doi\.org\//i.exec(s);
-  if (prefix) {
-    s = s.slice(prefix[0].length);
-    if (/[?#]/.test(s)) return null;
-    try { s = decodeURIComponent(s); } catch { return null; }
-  } else {
-    s = s.replace(/^doi:\s*/i, '');
-  }
-  return doiOf(s)?.toLowerCase() ?? null;
-}
 
 function identity(row: { doi: string | null; arxivId: string | null; arxivVersion?: number | null; rawText?: string }): Identity {
   const arxiv = row.arxivId && parseArxivInput(row.arxivId);

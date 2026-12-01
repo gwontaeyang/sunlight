@@ -40,6 +40,20 @@ it('marks only live Library papers with the same canonical arXiv ID or case-inse
   });
 });
 
+it('offers a full-text import for RIS arXiv metadata and opens an existing DOI-only citation', async () => {
+  const record = { id: '2403.99991', title, version: 2 };
+  const sql = server.deps.sqlite;
+  sql.prepare("INSERT INTO papers (id, source, title, arxivId, doi, ingestStatus, createdAt, updatedAt) VALUES ('ris-copy', 'ris', ?, ?, '10.1234/ris', 'done', 1, 1)")
+    .run(title, record.id);
+  configureIngest(server.deps, {
+    fetchImpl: async url => new URL(url).hostname === 'export.arxiv.org'
+      ? new Response(atomFeed([record]))
+      : Response.json({ status: 'ok', message: { items: [{ DOI: '10.1234/ris', title: [title] }] } }),
+  });
+  const { candidates } = ReferenceSearchResponse.parse(JSON.parse((await search()).text));
+  expect(candidates.map(c => [c.source, c.inLibraryPaperId])).toEqual([['arxiv', null], ['crossref', 'ris-copy']]);
+});
+
 it.each([
   ['SP_NETWORK', 'off', 'network_off'],
   ['SP_NETWORK_MAX_REQUESTS', '0', 'budget'],

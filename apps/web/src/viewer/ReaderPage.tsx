@@ -208,7 +208,7 @@ export function ReaderPage({ paperId }: { paperId: string }) {
           )}
           {p && !p.state.contextReady && (
             <span className="inline-flex h-7 shrink-0 items-center rounded-full bg-amber-100 px-2.5 text-sl-label text-amber-900" data-testid="context-pending">
-              {p.ingestStatus === 'running' ? 'AI 색인 준비 중' : 'AI 색인 없음'}
+              {ai?.short}
             </span>
           )}
           {p && p.state.contextReady && !ai?.available && (
@@ -233,7 +233,17 @@ export function ReaderPage({ paperId }: { paperId: string }) {
           <ReaderBarSlot.Provider value={barSlot}>
             {p && p.state.readable && <PdfReader paperId={paperId} initialPosition={p.lastPosition} />}
           </ReaderBarSlot.Provider>
-          {p && !p.state.readable && (
+          {p?.source === 'ris' && (
+            <section aria-label="RIS 서지정보" data-testid="rd-ris-metadata" className="mx-auto h-full max-w-xl space-y-3 overflow-y-auto p-6 text-sl-ui break-words text-sl-body">
+              <h2 className="text-lg font-semibold text-sl-ink">{p.title}</h2>
+              <p>{[p.authors.join(', '), p.year].filter(Boolean).join(' · ')}</p>
+              {p.doi && <p className="break-all">DOI · {p.doi}</p>}
+              {p.arxivId && <p>arXiv · {p.arxivId}{p.arxivVersion ? `v${p.arxivVersion}` : ''}</p>}
+              <p className="text-sl-muted">RIS에서 서지정보만 가져왔습니다. 이 기록에는 PDF가 없습니다.</p>
+              {p.arxivId && <p className="text-sl-muted">본문을 읽으려면 서재의 arXiv 가져오기에 위 ID를 입력하세요.</p>}
+            </section>
+          )}
+          {p && !p.state.readable && p.source !== 'ris' && (
             <div className="p-4 text-sl-ui text-sl-muted" data-testid="reader-not-readable">
               {p.ingestStatus === 'running' ? 'PDF를 가져오는 중입니다…' : `PDF가 없습니다${p.lastJob?.error ? `: ${p.lastJob.error}` : ''}`}
             </div>

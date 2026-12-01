@@ -110,12 +110,13 @@ function citationLines(c: LinkedCitation, upload: boolean, pageText: (page: numb
 function exportPaper(deps: AppDeps, id: string): string {
   const paper = deps.db.select().from(papers).where(eq(papers.id, id)).get();
   if (!paper || paper.deletingAt !== null) throw notFound('paper');
-  const upload = paper.source === 'upload';
+  const unverifiedSource = paper.source !== 'arxiv';
   const { authors } = toPaperSummary(paper);
   const blocks = ['# ' + inline(paper.title)];
   const metadata = ['- 저자: ' + (authors.length ? authors.map(inline).join(', ') : '정보 없음')];
   if (paper.year !== null) metadata.push('- 발행 연도: ' + paper.year);
-  metadata.push('- 출처: ' + (upload ? '업로드 PDF · 원문 인용 미확인' : 'arXiv'));
+  const sources = { arxiv: 'arXiv', upload: '업로드 PDF · 원문 인용 미확인', ris: 'RIS 서지 정보 · 본문 없음' };
+  metadata.push('- 출처: ' + sources[paper.source]);
   if (paper.arxivId) metadata.push('- arXiv: ' + inline(paper.arxivId) + (paper.arxivVersion === null ? '' : 'v' + paper.arxivVersion));
   if (paper.doi) metadata.push('- DOI: ' + inline(paper.doi));
   if (paper.pageCount !== null) metadata.push('- 분량: ' + paper.pageCount + '쪽');
@@ -151,7 +152,7 @@ function exportPaper(deps: AppDeps, id: string): string {
     const kind = h.kind === 'area' ? '영역 하이라이트' : '하이라이트';
     blocks.push('## ' + kind + ' ' + (index + 1) + location(h.page, h.sectionId));
     if (h.kind === 'text' && h.quoteExact) {
-      const status = upload ? UNCHECKED : highlightStatus(h, pageText(h.page), budget);
+      const status = unverifiedSource ? UNCHECKED : highlightStatus(h, pageText(h.page), budget);
       blocks.push('선택한 원문 · ' + status, quoted(h.quoteExact));
     }
     if (h.comment) blocks.push('**개인 메모**', personalNote(h.comment));
@@ -161,7 +162,7 @@ function exportPaper(deps: AppDeps, id: string): string {
     const cites = citesByMark.get(h.id);
     if (cites) {
       blocks.push('### 연결된 인용');
-      for (const c of cites) blocks.push(...citationLines(c, upload, pageText));
+      for (const c of cites) blocks.push(...citationLines(c, unverifiedSource, pageText));
     }
   }
   for (const n of notesByMark.get(null) ?? []) {

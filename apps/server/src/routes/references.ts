@@ -23,15 +23,17 @@ function matchLibrary(deps: AppDeps, candidates: ReferenceCandidate[]): Referenc
     arxivId: c.arxivId ? parseArxivInput(c.arxivId)?.id : undefined,
     doi: c.doi?.toLowerCase(),
   }));
-  const matches = deps.db.select({ id: papers.id, arxivId: papers.arxivId, doi: papers.doi }).from(papers)
+  const matches = deps.db.select({ id: papers.id, arxivId: papers.arxivId, doi: papers.doi, source: papers.source }).from(papers)
     .where(and(isNull(papers.deletingAt), or(
       inArray(papers.arxivId, keys.flatMap(k => k.arxivId ? [k.arxivId] : [])),
       inArray(sql<string>`lower(${papers.doi})`, keys.flatMap(k => k.doi ? [k.doi] : [])),
     ))).orderBy(asc(papers.createdAt), asc(papers.id)).all();
   return candidates.map((candidate, i) => {
     const key = keys[i]!;
-    const paper = (key.arxivId && matches.find(p => p.arxivId === key.arxivId)) ||
-      (key.doi && matches.find(p => p.doi?.toLowerCase() === key.doi));
+    // An arXiv candidate may still supply a PDF for an RIS citation. DOI links can open the saved metadata directly.
+    const copies = candidate.source === 'arxiv' ? matches.filter(p => p.source !== 'ris') : matches;
+    const paper = (key.arxivId && copies.find(p => p.arxivId === key.arxivId)) ||
+      (key.doi && copies.find(p => p.doi?.toLowerCase() === key.doi));
     return { ...candidate, inLibraryPaperId: paper ? paper.id : null };
   });
 }

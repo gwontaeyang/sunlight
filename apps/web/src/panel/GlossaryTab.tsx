@@ -374,7 +374,7 @@ function DefineRequest({ paperId, preset }: { paperId: string; preset: { term: s
             취소
           </button>
         ) : (
-          <button type="button" data-testid="pn-glossary-define-start" className="rounded bg-teal-700 px-2 text-white disabled:opacity-40" disabled={!contextReady || term.trim() === '' || savingShown} title={contextReady ? (savingShown ? '저장 중' : undefined) : '색인 준비 중'} onClick={() => start(term)}>
+          <button type="button" data-testid="pn-glossary-define-start" className="rounded bg-teal-700 px-2 text-white disabled:opacity-40" disabled={!contextReady || term.trim() === '' || savingShown} title={contextReady ? (savingShown ? '저장 중' : undefined) : '정의를 요청하려면 AI에서 읽을 수 있는 논문 본문이 필요합니다.'} onClick={() => start(term)}>
             정의 요청
           </button>
         )}

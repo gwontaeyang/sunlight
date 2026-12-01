@@ -4,11 +4,12 @@
 import { createReadStream, existsSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { LastPositionDto, type PaperDetailDto, type PaperSummaryDto, type StructureResponse } from '@study-paper/shared/contracts/api';
 import { NormRectSchema, type NormRect } from '@study-paper/shared/contracts/domain';
 import { collections, equations, figures, files, paperReferences, papers, sections } from '../db/schema';
 import { notFound, routeBody, routeJson, routeParams, type AppDeps, type RouteModule } from '../deps';
+import { importRisRecord } from '../ingest/importRis';
 import { createPdfUploader } from '../ingest/upload';
 import { resetStoredCooldown } from '../ingest/cooldownStore';
 import { aiAvailability } from '../ingest/readiness';
@@ -178,7 +179,7 @@ function readStructure(deps: AppDeps, paper: PaperRow): StructureResponse {
       : deps.db
           .select({ id: papers.id, arxivId: papers.arxivId })
           .from(papers)
-          .where(and(inArray(papers.arxivId, arxivIds), isNull(papers.deletingAt)))
+          .where(and(inArray(papers.arxivId, arxivIds), isNull(papers.deletingAt), ne(papers.source, 'ris')))
           .all()
           .map((p) => [p.arxivId!, p.id] as const),
   );
@@ -214,6 +215,7 @@ export const papersRoutes: RouteModule = (deps) => {
 };
 
 const papersHandlers: RouteModule = (deps) => ({
+  'papers.importRis': async (c) => routeJson(c, 'papers.importRis', importRisRecord(deps, await routeBody(c, 'papers.importRis'))),
   'papers.import': async (c) => {
     const body = await routeBody(c, 'papers.import');
     return routeJson(c, 'papers.import', ingestService(deps).importArxiv(body.input));

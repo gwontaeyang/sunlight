@@ -2,6 +2,7 @@
 // responses with the same schemas. Owner: supervisor — builders request changes (what, why, who is affected).
 // M2/M3 DTOs are first drafts: the owning builder may ask the supervisor to refine them before implementing.
 import { z } from 'zod';
+import { RisRecordSchema } from '../ris';
 import {
   AnchorSchema,
   CitationSchema,
@@ -723,6 +724,7 @@ export interface RouteSchemas {
 }
 export const API_SCHEMAS = {
   health: { response: HealthResponse },
+  'papers.importRis': { body: RisRecordSchema, response: z.object({ paperId: IdSchema, existing: z.boolean() }) },
   'papers.import': { body: ImportPaperRequest, response: ImportPaperResponse },
   'jobs.events': { params: IdParams, response: null },
   'papers.list': { response: ListPapersResponse },

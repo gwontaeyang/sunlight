@@ -29,9 +29,9 @@ describe('gateMilestone: SP_GATE_MILESTONE only raises the gate', () => {
 
 describe('M3 stage gates', () => {
   it('never lowers an accepted stage, rejects typos and opens c2, study, upload and reference search routes at their own stages', () => {
-    expect(GATED_STAGE).toBe('page-bookmarks');
+    expect(GATED_STAGE).toBe('ris-import');
     expect(gateStage(undefined)).toBe(GATED_STAGE);
-    expect(gateStage('c2')).toBe('page-bookmarks');
+    expect(gateStage('c2')).toBe('ris-import');
     expect(gateStage('a', 'c1')).toBe('c1');
     expect(gateStage('d', 'c1')).toBe('d');
     expect(() => gateStage('C1')).toThrow(/SP_GATE_STAGE/);
@@ -48,10 +48,11 @@ describe('M3 stage gates', () => {
     expect(due('ref-compare')).toEqual([...due('notes-export'), 'references.compare']);
     expect(due('glossary-index')).toEqual([...due('ref-compare'), 'glossary.otherPapers']);
     expect(due('page-bookmarks')).toEqual([...due('glossary-index'), 'bookmarks.list', 'bookmarks.put', 'bookmarks.delete']);
-    expect(due('b')).toEqual(due('page-bookmarks'));
-    expect(due('c1')).toEqual(due('page-bookmarks'));
+    expect(due('ris-import')).toEqual([...due('page-bookmarks'), 'papers.importRis']);
+    expect(due('b')).toEqual(due('ris-import'));
+    expect(due('c1')).toEqual(due('ris-import'));
     expect(ROUTE_MANIFEST.filter((r) => r.milestone === 4)).toHaveLength(11);
-    expect(ROUTE_MANIFEST).toHaveLength(74);
+    expect(ROUTE_MANIFEST).toHaveLength(75);
     expect(Object.values(TASK_SPECS).filter((s) => s.milestone === 4).map((s) => s.id)).toEqual(['cards_from_highlights', 'explain_back_grade', 'pdf_metadata']);
   });
 });

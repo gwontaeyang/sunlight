@@ -30,6 +30,8 @@ Open the library and paste in an arXiv ID, or drop one or more local PDFs beside
 
 If the default port is busy, run `SP_PORT=4595 npm run start:user -- --user-data` and open the alternate address. [Open port 4595](http://127.0.0.1:4595/)
 
+Use **RIS 가져오기** in the library to import a UTF-8 `.ris` bibliography. Each entry shows whether it was saved, already present, or skipped. You can stop the remaining entries and keep those already saved. RIS records store bibliographic details locally. To read a PDF from arXiv, import its ID separately.
+
 ### Windows (native)
 
 Native Windows support is new — **community testing is welcome, and it is not yet broadly verified on Windows.** If something misbehaves, the Linux steps also work inside WSL (below).

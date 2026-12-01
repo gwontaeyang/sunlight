@@ -19,7 +19,7 @@ export const papers = sqliteTable(
   'papers',
   {
     id: id(),
-    source: text('source', { enum: ['arxiv', 'upload'] }).notNull(),
+    source: text('source', { enum: ['arxiv', 'upload', 'ris'] }).notNull(),
     arxivId: text('arxivId').unique(),
     arxivVersion: integer('arxivVersion'),
     doi: text('doi'),

@@ -131,8 +131,8 @@ export function PaperInfoButton({ paper }: { paper: PaperDetailDto | undefined }
     };
   }, [open]);
   const p = paper;
-  const version = !p ? '…' : p.arxivId ? `arXiv ${p.arxivId}${p.arxivVersion ? `v${p.arxivVersion}` : ''}` : '직접 올린 PDF';
-  const index = !p ? '…' : p.supplementVersion === 2 ? '색인 v2' : p.supplementVersion === 1 ? '메타데이터만' : '준비 전';
+  const version = !p ? '…' : p.arxivId ? `arXiv ${p.arxivId}${p.arxivVersion ? `v${p.arxivVersion}` : ''}` : p.source === 'ris' ? 'RIS 서지정보' : '직접 올린 PDF';
+  const index = !p ? '…' : p.source === 'ris' ? 'PDF 없음' : p.supplementVersion === 2 ? '색인 v2' : p.supplementVersion === 1 ? '메타데이터만' : '준비 전';
   const ai = p ? aiStatus(p) : null;
   const rows: [string, string][] = [
     ['판', `${version}${p?.pageCount ? ` · ${p.pageCount}쪽` : ''}`],

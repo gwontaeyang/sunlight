@@ -19,6 +19,7 @@ import { Icon, Wordmark } from '../ui/icons';
 import { ThemeSwitch } from '../ui/theme';
 import { useStudyProgress } from '../study/StudyRunProvider';
 import { PdfUpload } from './PdfUpload';
+import { RisImport } from './RisImport';
 import { UploadPaperTitle } from './UploadPaperTitle';
 import { TextSearch } from './TextSearch';
 import { openTextSearchHit } from '../viewer/searchJump';
@@ -33,7 +34,8 @@ export const LIST_POLL_MS = 1500;
  * User-facing ingest state of a paper (PLAN 4.1 states + failure). A ready paper the current LLM cannot use
  * (contextMode 'text', M3) is "읽기 가능 · AI 미지원", not "AI 사용 가능" (M1.1 M5).
  */
-export function paperStatusLabel(p: Pick<PaperSummaryDto, 'ingestStatus' | 'state'> & Partial<Pick<PaperSummaryDto, 'ai' | 'pageCount'>>): { label: string; tone: 'busy' | 'ok' | 'warn' | 'error' } {
+export function paperStatusLabel(p: Pick<PaperSummaryDto, 'ingestStatus' | 'state'> & Partial<Pick<PaperSummaryDto, 'ai' | 'pageCount' | 'source'>>): { label: string; tone: 'neutral' | 'busy' | 'ok' | 'warn' | 'error' } {
+  if (p.source === 'ris') return { label: 'RIS 서지정보 · PDF 없음', tone: 'neutral' };
   if (p.ingestStatus === 'failed' || p.ingestStatus === 'interrupted') return { label: p.ingestStatus === 'failed' ? '실패' : '중단됨', tone: 'error' };
   if (p.state.contextReady) return aiStatus({ pageCount: null, ...p }).available ? { label: 'AI 사용 가능', tone: 'ok' } : { label: '읽기 가능 · AI 미지원', tone: 'warn' };
   if (p.state.readable) return { label: '색인 준비 중', tone: p.ingestStatus === 'running' ? 'busy' : 'warn' };
@@ -50,6 +52,7 @@ export function existingVersionNotice(r: ImportPaperResponse): string | null {
 
 /** Status chip per tone (M3a, concept_CD): the colour is never the only cue — the chip always carries its words. */
 const TONE: Record<string, string> = {
+  neutral: 'border-sl-edge text-sl-muted',
   busy: 'border-transparent bg-sl-accent-soft text-sl-accent',
   ok: 'border-transparent bg-sl-proof-bg text-sl-proof-ink',
   warn: 'border-amber-300 bg-amber-50 text-amber-900',
@@ -151,6 +154,7 @@ export function LibraryPage() {
           </form>
           <PdfUpload />
         </div>
+        <RisImport />
         {message && (
           <p role={message.error ? 'alert' : 'status'} className={`mb-2 text-sl-ui ${message.error ? 'text-red-700' : 'text-sl-muted'}`} data-testid="import-message">
             {message.text}
@@ -174,7 +178,7 @@ export function LibraryPage() {
           {papers.data && papers.data.papers.length === 0 && (
             <div className="rounded-sl-control border border-dashed border-sl-line-strong px-4 py-8 text-center text-sl-ui text-sl-muted" data-testid="rd-library-empty">
               <p>아직 논문이 없습니다.</p>
-              <p className="mt-1 text-sl-label text-sl-meta">arXiv 주소를 입력하거나 가지고 있는 PDF를 올려 보세요.</p>
+              <p className="mt-1 text-sl-label text-sl-meta">arXiv 주소를 입력하거나 PDF 또는 RIS 파일을 선택하세요.</p>
             </div>
           )}
           {allPapers.length > 0 && visiblePapers.length === 0 && <p className="rounded-sl-control border border-dashed border-sl-line-strong px-4 py-6 text-center text-sl-ui text-sl-muted" data-testid="lib-filter-empty">
@@ -258,7 +262,7 @@ function PaperRow({ paper: p, citeKey, progress, watch, readingPending, onReadin
             {p.source === 'upload' && (
               <span data-testid="rd-upload-source" className={`${CHIP} border-sl-edge text-sl-muted`}>업로드 PDF</span>
             )}
-            <StructureBadge paper={p} />
+            {p.source !== 'ris' && <StructureBadge paper={p} />}
             <StudyProgressBadge paperId={p.id} />
           </div>
         </div>

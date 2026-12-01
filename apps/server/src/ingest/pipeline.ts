@@ -303,19 +303,35 @@ export class IngestService {
     };
 
     const found = db.select().from(papers).where(eq(papers.arxivId, ref.id)).get();
-    if (found) return existingResponse(found);
+    // A saved RIS citation has no file. Explicit arXiv import fills that same library entry
+    // and keeps its id, reading status, tags and relations. Never silently switch a pinned edition.
+    if (found && (found.source !== 'ris' || found.deletingAt !== null ||
+        (ref.version !== undefined && found.arxivVersion !== null && ref.version !== found.arxivVersion))) return existingResponse(found);
+    const requestedVersion = ref.version ?? found?.arxivVersion ?? undefined;
 
     const now = this.now();
-    const paperId = randomUUID();
+    const paperId = found?.id ?? randomUUID();
     const jobId = randomUUID();
-    const steps: JobStep[] = [{ step: 'resolve', status: 'ok', detail: ref.version === undefined ? `${ref.id} (latest)` : `${ref.id}v${ref.version}` }];
+    const steps: JobStep[] = [{ step: 'resolve', status: 'ok', detail: requestedVersion === undefined ? `${ref.id} (latest)` : `${ref.id}v${requestedVersion}` }];
     try {
-      sqlite.transaction(() => {
-        db.insert(papers)
-          .values({ id: paperId, source: 'arxiv', arxivId: ref.id, arxivVersion: ref.version ?? null, title: `arXiv:${ref.id}`, ingestStatus: 'running', createdAt: now, updatedAt: now })
-          .run();
+      const raced = sqlite.transaction(() => {
+        if (found) {
+          const updated = db.update(papers).set({ source: 'arxiv', arxivVersion: requestedVersion ?? null, ingestStatus: 'running', updatedAt: now })
+            .where(and(eq(papers.id, paperId), eq(papers.source, 'ris'), isNull(papers.deletingAt))).run();
+          if (!updated.changes) {
+            const winner = db.select().from(papers).where(eq(papers.id, paperId)).get();
+            if (winner) return existingResponse(winner);
+            throw notFound('paper');
+          }
+        } else {
+          db.insert(papers)
+            .values({ id: paperId, source: 'arxiv', arxivId: ref.id, arxivVersion: requestedVersion ?? null, title: `arXiv:${ref.id}`, ingestStatus: 'running', createdAt: now, updatedAt: now })
+            .run();
+        }
         db.insert(jobs).values({ id: jobId, kind: 'import_arxiv', paperId, status: 'running', stepsJson: JSON.stringify(steps), createdAt: now, updatedAt: now }).run();
+        return null;
       })();
+      if (raced) return raced;
     } catch (e) {
       // Lost a race on papers.arxivId UNIQUE (another process/connection): answer with the winner, never 500.
       if ((e as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE') {
@@ -324,7 +340,7 @@ export class IngestService {
       }
       throw e;
     }
-    this.start(new JobRun(jobId, paperId, 'import_arxiv', steps), ref.version);
+    this.start(new JobRun(jobId, paperId, 'import_arxiv', steps), requestedVersion);
     return { paperId, jobId, existing: false };
   }
 
@@ -681,7 +697,7 @@ export class IngestService {
           year,
           publishedAt: meta.publishedAt,
           primaryCategory: meta.primaryCategory,
-          doi: meta.doi,
+          doi: meta.doi ?? p.doi,
           venue: meta.journalRef,
           updatedAt: this.now(),
         })

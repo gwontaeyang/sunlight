@@ -3,8 +3,7 @@
 export function NoStructureNotice({ what }: { what: string }) {
   return (
     <div data-testid="pn-no-structure" className="rounded bg-gray-50 px-2 py-1.5 text-xs text-gray-600">
-      구조 색인 없음 — 이 논문에는 arXiv HTML에서 만든 구조 색인이 없어 {what}을(를) 보여 줄 수 없습니다. Library의 논문 카드나 목차의 ‘구조
-      가져오기’로 색인을 만들 수 있습니다.
+      구조 색인 없음 — 이 논문에는 arXiv HTML에서 만든 구조 색인이 없어 {what}을(를) 보여 줄 수 없습니다. Library의 논문 카드나 목차에 ‘구조 가져오기’가 표시되면 색인을 만들 수 있습니다.
     </div>
   );
 }

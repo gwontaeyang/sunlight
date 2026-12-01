@@ -15,7 +15,7 @@ export const PageNumberSchema = z.number().int().min(1);
 
 // ---------------------------------------------------------------------------------------------
 // Enums (string unions). Keep values identical to the DB text columns (apps/server/src/db/schema.ts).
-export const PaperSource = z.enum(['arxiv', 'upload']);
+export const PaperSource = z.enum(['arxiv', 'upload', 'ris']);
 export const PaperStatus = z.enum(['inbox', 'reading', 'done']);
 export const IngestStatus = z.enum(['running', 'done', 'failed', 'interrupted']);
 export const StructureSource = z.enum(['latexml', 'pdf-outline', 'pdf-inferred', 'none']);

@@ -16,6 +16,7 @@ export const API_PREFIX = '/api';
 export const ROUTES = [
   { id: 'health', method: 'GET', path: '/health', response: 'json' },
   // A — ingest & data
+  { id: 'papers.importRis', method: 'POST', path: '/papers/import-ris', response: 'json' },
   { id: 'papers.import', method: 'POST', path: '/papers/import', response: 'json' },
   { id: 'jobs.events', method: 'GET', path: '/jobs/:id/events', response: 'sse' },
   { id: 'papers.list', method: 'GET', path: '/papers', response: 'json' },

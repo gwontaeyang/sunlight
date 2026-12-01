@@ -16,7 +16,11 @@ export const AI_TEXT_MODE_MIN_PAGES = 41;
 /** Every 'text mode' reason starts with this (the toolbar shows it as the short label). */
 export const AI_UNSUPPORTED = 'AI 미지원';
 
-export function aiStatus(p: Pick<PaperSummaryDto, 'state' | 'ingestStatus' | 'pageCount'> & { ai?: PaperSummaryDto['ai'] }): AiStatus {
+export function aiStatus(p: Pick<PaperSummaryDto, 'state' | 'ingestStatus' | 'pageCount'> & Partial<Pick<PaperSummaryDto, 'source' | 'ai'>>): AiStatus {
+  if (p.source === 'ris') return {
+    available: false, reason: 'context_not_ready', short: 'PDF 없음',
+    text: 'RIS에서 서지정보만 가져왔습니다. AI 설명에는 논문 본문이 필요합니다.',
+  };
   // Both must agree: a paper whose context is not ready is never "available", whatever `ai` says.
   const ai = !p.state.contextReady ? { available: false, reason: 'context_not_ready' as const } : (p.ai ?? { available: true, reason: null });
   if (ai.available) return { available: true, reason: null, text: null, short: null };

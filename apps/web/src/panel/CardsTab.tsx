@@ -444,7 +444,7 @@ function CardSection({ paperId, kind, cards, contextReady }: { paperId: string; 
             data-testid={complete || newer ? 'pn-card-regenerate' : 'pn-card-generate'}
             className="ml-auto rounded-sl-chip border border-sl-accent-line px-2 text-sl-accent hover:bg-sl-accent-soft disabled:opacity-40"
             disabled={!contextReady}
-            title={contextReady ? undefined : '색인 준비 중 — 준비가 끝나면 만들 수 있습니다'}
+            title={contextReady ? undefined : '카드를 만들려면 AI에서 읽을 수 있는 논문 본문이 필요합니다.'}
             onClick={() => (complete ? setConfirming(true) : generate())}
           >
             {complete || newer ? '다시 생성' : '생성'}
