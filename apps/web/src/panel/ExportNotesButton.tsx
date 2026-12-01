@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { PaperDetailDto } from '@study-paper/shared/contracts/api';
 import { qk } from '../api/queryKeys';
+import { downloadBlob } from '../ui/download';
 import { usePanelApi } from './panelApi';
 
 function filenamePart(value: string): string {
@@ -19,18 +20,8 @@ export function ExportNotesButton({ paperId }: { paperId: string }) {
         throw new Error('Expected a Markdown document');
       }
       const title = qc.getQueryData<PaperDetailDto>(qk.paper(paperId))?.title;
-      const anchor = document.createElement('a');
-      anchor.download = `Sunlight-${filenamePart(title ?? '') || filenamePart(paperId)}-노트.md`;
-      const url = URL.createObjectURL(await res.blob());
-      try {
-        anchor.href = url;
-        document.body.append(anchor);
-        anchor.click();
-      } finally {
-        anchor.remove();
-        // Give the browser time to resolve the download before releasing its bytes.
-        window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
-      }
+      const name = `Sunlight-${filenamePart(title ?? '') || filenamePart(paperId)}-노트.md`;
+      downloadBlob(await res.blob(), name);
     },
   });
   return (

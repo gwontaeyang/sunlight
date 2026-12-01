@@ -95,6 +95,31 @@ export const cases: RouteCase[] = [
   },
   { route: 'papers.searchText', name: 'requires a non-blank query', expect: 'validation', body: { query: '  ' } },
   { route: 'papers.list', name: 'lists the seed paper', expect: 'ok', check: (r) => expect((r.json as { papers: { id: string }[] }).papers.map((p) => p.id)).toContain(SEED_PAPER_ID) },
+  {
+    route: 'papers.list', name: 'exposes the same stored bibliographic metadata as the reader', expect: 'ok',
+    setup: ({ server, vars }) => {
+      const id = crypto.randomUUID();
+      server.deps.db.insert(papers).values({
+        id, source: 'arxiv', arxivId: '2403.01234', arxivVersion: 2, doi: '10.5555/grid_test',
+        title: 'Grid & Graph', authorsJson: JSON.stringify(['Example, Ada']), year: 2024,
+        ingestStatus: 'done', createdAt: 1, updatedAt: 1,
+      }).run();
+      vars.paperId = id;
+    },
+    check: async (r, { server, vars }) => {
+      const id = vars.paperId!;
+      try {
+        const meta = { id, doi: '10.5555/grid_test', arxivId: '2403.01234', arxivVersion: 2,
+          title: 'Grid & Graph', authors: ['Example, Ada'], year: 2024 };
+        expect(r.json).toMatchObject({ papers: expect.arrayContaining([expect.objectContaining(meta)]) });
+        const detail = await server.req('/api/papers/' + id, { headers: { 'X-SP-Token': server.token } });
+        expect(detail.status).toBe(200);
+        expect(JSON.parse(detail.text)).toMatchObject(meta);
+      } finally {
+        server.deps.db.delete(papers).where(eq(papers.id, id)).run();
+      }
+    },
+  },
   { route: 'papers.get', name: 'seed paper detail (no job → lastJob null)', expect: 'ok', params: { id: SEED_PAPER_ID }, check: (r) => expect((r.json as PaperDetailDto).lastJob).toBeNull() },
   {
     route: 'papers.get',

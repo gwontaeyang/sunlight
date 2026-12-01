@@ -111,6 +111,8 @@ export const AiAvailabilityDto = z.object({ available: z.boolean(), reason: AiUn
 export const PaperSummaryDto = z.object({
   id: IdSchema,
   source: PaperSource,
+  /** Older Library responses omit the DOI. Current servers include the stored value or null. */
+  doi: NullableString.optional(),
   arxivId: NullableString,
   arxivVersion: z.number().int().nullable(),
   title: z.string(),

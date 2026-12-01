@@ -6,11 +6,13 @@ import { SettingsLink, AiSetupHint } from '../settings/SettingsPage';
 // M2 (BRIEF_C C8): structure badge per row from papers.list alone; rows that can be upgraded get the upgrade control
 // (their papers.get is read only to find a running upgrade job after a reload — structureUpgrade.job).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'wouter';
 import type { ImportPaperResponse, PaperSummaryDto } from '@study-paper/shared/contracts/api';
 import { api } from '../api/client';
 import { qk } from '../api/queryKeys';
+import { assignBibtexKeys } from '@study-paper/shared/bibtex';
+import { BibtexButton } from '../ui/BibtexButton';
 import { formatStoredJobError, STEP_LABELS, useJobProgress, type JobProgress } from './jobs';
 import { Icon, Wordmark } from '../ui/icons';
 import { ThemeSwitch } from '../ui/theme';
@@ -86,6 +88,7 @@ export function LibraryPage() {
   const byPaper = new Map<string, JobProgress>();
   for (const j of Object.values(jobs)) byPaper.set(j.paperId, j);
 
+  const citeKeys = useMemo(() => papers.data && assignBibtexKeys(papers.data.papers), [papers.data]);
   const count = papers.data?.papers.length;
   return (
     <div className="min-h-full bg-sl-surface text-sl-ink">
@@ -147,7 +150,7 @@ export function LibraryPage() {
             </div>
           )}
           <ul className={papers.data?.papers.length ? 'border-t border-sl-edge' : ''} data-testid="paper-list">
-            {papers.data?.papers.map((p) => <PaperRow key={p.id} paper={p} progress={byPaper.get(p.id)} watch={watch} />)}
+            {papers.data?.papers.map((p) => <PaperRow key={p.id} paper={p} citeKey={citeKeys?.get(p.id)} progress={byPaper.get(p.id)} watch={watch} />)}
           </ul>
         </div>
       </main>
@@ -161,7 +164,7 @@ function StudyProgressBadge({ paperId }: { paperId: string }) {
   return <span data-testid="lib-study-progress" className={`${CHIP} ${TONE.busy}`}>공부 생성 중 {progress.percent}%</span>;
 }
 
-function PaperRow({ paper: p, progress, watch }: { paper: PaperSummaryDto; progress?: JobProgress; watch(jobId: string, paperId: string): void }) {
+function PaperRow({ paper: p, citeKey, progress, watch }: { paper: PaperSummaryDto; citeKey?: string; progress?: JobProgress; watch(jobId: string, paperId: string): void }) {
   const qc = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const [rowError, setRowError] = useState<string | null>(null);
@@ -224,6 +227,7 @@ function PaperRow({ paper: p, progress, watch }: { paper: PaperSummaryDto; progr
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5 pt-0.5 text-sl-label">
+          <BibtexButton paper={p} citeKey={citeKey} />
           {failed && (
             <button type="button" className="rounded-sl-chip border border-sl-edge px-2 py-0.5 text-sl-body hover:bg-sl-subtle disabled:opacity-40" disabled={retry.isPending} onClick={() => retry.mutate()} data-testid="paper-retry">
               다시 시도

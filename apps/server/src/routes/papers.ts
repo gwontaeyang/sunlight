@@ -33,6 +33,7 @@ export function toPaperSummary(p: PaperRow): PaperSummaryDto {
   return {
     id: p.id,
     source: p.source,
+    doi: p.doi,
     arxivId: p.arxivId,
     arxivVersion: p.arxivVersion,
     title: p.title,

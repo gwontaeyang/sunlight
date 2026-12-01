@@ -10,6 +10,7 @@ import { Link } from 'wouter';
 import { create } from 'zustand';
 import type { PaperDetailDto } from '@study-paper/shared/contracts/api';
 import { aiStatus } from '../library/readiness';
+import { BibtexButton } from '../ui/BibtexButton';
 import { Icon, SunMark } from '../ui/icons';
 import { ThemeSwitch, useThemeStore } from '../ui/theme';
 
@@ -116,7 +117,8 @@ export function PaperInfoButton({ paper }: { paper: PaperDetailDto | undefined }
       if (!boxRef.current?.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      // A nested native dialog handles Escape and restores focus to its own trigger first.
+      if (e.key !== 'Escape' || boxRef.current?.querySelector('dialog[open]')) return;
       e.stopPropagation();
       setOpen(false);
       buttonRef.current?.focus({ preventScroll: true });
@@ -164,6 +166,7 @@ export function PaperInfoButton({ paper }: { paper: PaperDetailDto | undefined }
               </div>
             ))}
           </dl>
+          {p && <div className="mt-2"><BibtexButton key={p.id} paper={p} /></div>}
         </div>
       )}
     </div>
