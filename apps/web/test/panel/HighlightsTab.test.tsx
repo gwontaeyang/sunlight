@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HighlightDto } from '@study-paper/shared/contracts/api';
+import { qk } from '../../src/api/queryKeys';
 import { HighlightsTab } from '../../src/panel/HighlightsTab';
 import { GROUNDING_NOTICE, PANEL_DEFAULT_WIDTH, SidePanel } from '../../src/panel/SidePanel';
 import { useReaderStore } from '../../src/state/readerStore';
@@ -54,6 +55,57 @@ function highlightsApi(list: HighlightDto[]) {
 }
 
 describe('HighlightsTab', () => {
+  it('downloads the authenticated Markdown bytes for the open paper, with a portable title and temporary URL', async () => {
+    const { server, qc } = renderWithApi(<HighlightsTab paperId={PAPER} />, highlightsApi([]));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    qc.setQueryData(qk.paper(PAPER), { title: '../지도: 연구? / "1"' });
+    const markdown = '# 지도 연구\n\n> 원문 “인용”\n\n**내 노트**\n';
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:export-notes');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      let send!: (response: Response) => void;
+      server.fetchFn.mockImplementationOnce(() => new Promise<Response>((resolve) => { send = resolve; }));
+      const button = screen.getByRole('button', { name: /Markdown으로 내보내기/ }) as HTMLButtonElement;
+      fireEvent.click(button);
+      await waitFor(() => expect(button.disabled).toBe(true));
+      expect(server.fetchFn).toHaveBeenLastCalledWith(`/api/papers/${PAPER}/export.md`, expect.objectContaining({
+        method: 'GET', headers: expect.objectContaining({ 'X-SP-Token': 'tok', Accept: 'text/markdown' }),
+      }));
+      send(new Response(markdown, { headers: { 'Content-Type': 'text/markdown; charset=utf-8' } }));
+      await waitFor(() => expect(click).toHaveBeenCalledOnce());
+      const link = click.mock.contexts[0] as HTMLAnchorElement;
+      expect(link.download).toBe('Sunlight-지도 연구 1-노트.md');
+      expect(link.href).toBe('blob:export-notes');
+      expect(link.isConnected).toBe(false);
+      expect(await (create.mock.calls[0]![0] as Blob).text()).toBe(markdown);
+      await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:export-notes'), { timeout: 3000 });
+      expect(button.disabled).toBe(false);
+    } finally {
+      create.mockRestore(); revoke.mockRestore(); click.mockRestore();
+    }
+  });
+
+  it('keeps non-Markdown responses out of downloads and allows a fresh attempt after failure', async () => {
+    const { server, qc } = renderWithApi(<HighlightsTab paperId={PAPER} />, highlightsApi([]));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      const button = screen.getByTestId('pn-notes-export');
+      server.fetchFn.mockResolvedValueOnce(Response.json({ error: 'unexpected' }));
+      fireEvent.click(button);
+      expect((await screen.findByRole('alert')).textContent).toContain('다시 시도');
+      expect(click).not.toHaveBeenCalled();
+      server.fetchFn.mockResolvedValueOnce(new Response('# 빈 노트\n', { headers: { 'Content-Type': 'text/markdown' } }));
+      fireEvent.click(button);
+      await waitFor(() => expect(click).toHaveBeenCalledOnce());
+      expect((click.mock.contexts[0] as HTMLAnchorElement).download).toBe(`Sunlight-${PAPER}-노트.md`);
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      click.mockRestore();
+    }
+  });
+
   it('lists highlights by page, filters by colour, edits a comment, deletes, and jumps', async () => {
     const list = [hl('h2', 2, 3, 'robust kernel'), hl('h1', 1, 1, 'We estimate the robot pose', '핵심 문장')];
     const jumpToAnchor = vi.fn();

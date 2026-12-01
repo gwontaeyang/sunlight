@@ -29,9 +29,9 @@ describe('gateMilestone: SP_GATE_MILESTONE only raises the gate', () => {
 
 describe('M3 stage gates', () => {
   it('never lowers an accepted stage, rejects typos and opens c2, study, upload and reference search routes at their own stages', () => {
-    expect(GATED_STAGE).toBe('text-search');
+    expect(GATED_STAGE).toBe('notes-export');
     expect(gateStage(undefined)).toBe(GATED_STAGE);
-    expect(gateStage('c2')).toBe('text-search');
+    expect(gateStage('c2')).toBe('notes-export');
     expect(gateStage('a', 'c1')).toBe('c1');
     expect(gateStage('d', 'c1')).toBe('d');
     expect(() => gateStage('C1')).toThrow(/SP_GATE_STAGE/);
@@ -44,8 +44,9 @@ describe('M3 stage gates', () => {
     expect(due('overview')).toEqual([...due('ref-find'), 'overview.get', 'overview.generate']);
     expect(due('selection-review')).toEqual([...due('overview'), 'review.queue', 'review.stats', 'review.grade', 'review.cards.create', 'reviewCards.fromSelection']);
     expect(due('text-search')).toEqual([...due('selection-review'), 'papers.searchText']);
-    expect(due('b')).toEqual(due('text-search'));
-    expect(due('c1')).toEqual(due('text-search'));
+    expect(due('notes-export')).toEqual([...due('text-search'), 'papers.exportMd']);
+    expect(due('b')).toEqual(due('notes-export'));
+    expect(due('c1')).toEqual(due('notes-export'));
     expect(ROUTE_MANIFEST.filter((r) => r.milestone === 4)).toHaveLength(11);
     expect(ROUTE_MANIFEST).toHaveLength(69);
     expect(Object.values(TASK_SPECS).filter((s) => s.milestone === 4).map((s) => s.id)).toEqual(['cards_from_highlights', 'explain_back_grade', 'pdf_metadata']);

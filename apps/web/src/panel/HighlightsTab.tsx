@@ -12,6 +12,7 @@ import type { HighlightDto } from '@study-paper/shared/contracts/api';
 import { HIGHLIGHT_PALETTE } from '@study-paper/shared/contracts/domain';
 import { qk } from '../api/queryKeys';
 import { useReaderStore } from '../state/readerStore';
+import { ExportNotesButton } from './ExportNotesButton';
 import { SCROLL_AREA_ATTR } from './keepInView';
 import { NewNoteButton, NoteComposer, NotesSection, useNoteDraft } from './NotesSection';
 import { usePanelApi } from './panelApi';
@@ -132,26 +133,29 @@ export function HighlightsTab({ paperId, focusHighlightId = null, focusNoteId = 
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="highlights-tab">
-      <div className="flex flex-wrap items-center gap-1 text-xs" role="group" aria-label="색 필터">
-        <button type="button" data-testid="highlight-filter-all" aria-pressed={filter === null} className={`rounded border px-1.5 ${filter === null ? 'border-gray-700 bg-gray-100' : 'border-gray-300'}`} onClick={() => setFilter(null)}>
-          전체
-        </button>
-        {Object.entries(HIGHLIGHT_COLORS).map(([n, c]) => (
-          <button
-            key={n}
-            type="button"
-            data-testid={`highlight-filter-${n}`}
-            aria-pressed={filter === Number(n)}
-            title={c.name}
-            className="sl-swatch size-5"
-            style={{ background: c.swatch }}
-            onClick={() => setFilter(filter === Number(n) ? null : Number(n))}
-          >
-            <span aria-hidden="true">{n}</span>
-            <span className="sr-only">{c.name}</span>
+      <div className="flex flex-wrap items-center gap-1 text-xs">
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="색 필터">
+          <button type="button" data-testid="highlight-filter-all" aria-pressed={filter === null} className={`rounded border px-1.5 ${filter === null ? 'border-gray-700 bg-gray-100' : 'border-gray-300'}`} onClick={() => setFilter(null)}>
+            전체
           </button>
-        ))}
+          {Object.entries(HIGHLIGHT_COLORS).map(([n, c]) => (
+            <button
+              key={n}
+              type="button"
+              data-testid={`highlight-filter-${n}`}
+              aria-pressed={filter === Number(n)}
+              title={c.name}
+              className="sl-swatch size-5"
+              style={{ background: c.swatch }}
+              onClick={() => setFilter(filter === Number(n) ? null : Number(n))}
+            >
+              <span aria-hidden="true">{n}</span>
+              <span className="sr-only">{c.name}</span>
+            </button>
+          ))}
+        </div>
         <NewNoteButton d={noteDraft} />
+        <ExportNotesButton key={paperId} paperId={paperId} />
       </div>
       <NoteComposer d={noteDraft} highlights={all} />
       <div data-testid="pn-highlights-scroll" {...{ [SCROLL_AREA_ATTR]: '' }} className="min-h-0 flex-1 space-y-2 overflow-y-auto">
