@@ -1,8 +1,18 @@
 // PLAN 3 allow table as an expected-status matrix, over real HTTP, for dev and prod (S0 gate).
+import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SEED_PAPER_ID } from '../../src/dev/seedFixture';
 import { PROD_CSP } from '../../src/security/headers';
 import { startTestServer, type TestServer } from '../helpers/server';
+
+// The supported deployment is part of the security contract for both translations.
+it.each([
+  { file: 'README.md', terms: [/only OS user/i, /another OS account/i, /your library/i, /paid AI/i] },
+  { file: 'README.ko.md', terms: [/OS 사용자 한 명/, /다른 OS 계정/, /서재/, /유료 AI/] },
+])('$file documents who can use the library and incur charges on loopback', ({ file, terms }) => {
+  const paragraphs = readFileSync(new URL(`../../../../${file}`, import.meta.url), 'utf8').split(/\r?\n\s*\r?\n/);
+  expect(paragraphs.some(p => p.includes('127.0.0.1') && terms.every(term => term.test(p)))).toBe(true);
+});
 
 for (const env of ['prod', 'dev'] as const) {
   describe(`security matrix (${env})`, () => {
