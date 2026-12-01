@@ -391,6 +391,21 @@ export const CreateNoteRequest = z.object({ bodyMd: z.string().max(100_000), hig
 export const PatchNoteRequest = z.object({ bodyMd: z.string().max(100_000) });
 export const ListNotesResponse = z.object({ notes: z.array(NoteDto) });
 
+export const RelationStance = z.enum(['supports', 'disputes', 'related']);
+export const RELATION_NOTE_MAX = 8000;
+const RelationFields = z.strictObject({
+  stance: RelationStance,
+  note: z.string().trim().min(1).max(RELATION_NOTE_MAX),
+  sourcePage: PageNumberSchema.nullable().default(null),
+  targetPage: PageNumberSchema.nullable().default(null),
+});
+const RelationPaper = PaperSummaryDto.pick({ id: true, title: true });
+export const ManualRelationDto = RelationFields.extend({
+  id: IdSchema, source: RelationPaper, target: RelationPaper, origin: z.literal('manual'),
+  createdAt: EpochMsSchema, updatedAt: EpochMsSchema,
+});
+export type ManualRelationDto = z.infer<typeof ManualRelationDto>;
+
 // Reading progress (M2)
 export const ProgressDto = z.object({ sectionId: IdSchema, state: ReadingState, updatedAt: EpochMsSchema });
 export const BOOKMARK_NAME_MAX = 120;
@@ -749,6 +764,10 @@ export const API_SCHEMAS = {
   'bookmarks.list': { params: IdParams, response: z.object({ bookmarks: z.array(PageBookmarkDto) }) },
   'bookmarks.put': { params: BookmarkParams, body: z.strictObject({ name: BookmarkName }), response: PageBookmarkDto },
   'bookmarks.delete': { params: BookmarkParams, response: null },
+  'relations.list': { params: IdParams, response: z.object({ relations: z.array(ManualRelationDto) }) },
+  'relations.create': { params: IdParams, body: RelationFields.extend({ targetPaperId: IdSchema }), response: ManualRelationDto },
+  'relations.update': { params: IdParams, body: RelationFields, response: ManualRelationDto },
+  'relations.delete': { params: IdParams, response: null },
   'progress.list': { params: IdParams, response: ListProgressResponse },
   'progress.put': { params: ProgressParams, body: PutProgressRequest, response: ProgressDto },
   // Raw application/pdf body (no JSON body schema); the file name travels in the X-SP-Filename header.

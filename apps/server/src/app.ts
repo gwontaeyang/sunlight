@@ -18,6 +18,7 @@ import { paperCardsRoutes } from './routes/paperCards';
 import { papersRoutes } from './routes/papers';
 import { progressRoutes } from './routes/progress';
 import { referencesRoutes } from './routes/references';
+import { relationsRoutes } from './routes/relations';
 import { reviewRoutes } from './routes/review';
 import { reviewGenerateRoutes } from './routes/reviewGenerate';
 import { settingsRoutes } from './routes/settings';
@@ -40,6 +41,7 @@ export const ROUTE_MODULES: Record<string, RouteModule> = {
   notes: notesRoutes,
   progress: progressRoutes,
   references: referencesRoutes,
+  relations: relationsRoutes,
   review: reviewRoutes,
   export: exportRoutes,
   settings: settingsRoutes,

@@ -162,8 +162,11 @@ function ReaderViewer({ paperId, pdfDocument, initialPosition }: { paperId: stri
   const setCanGoBack = useReaderStore((s) => s.setCanGoBack);
   const qc = useQueryClient();
   const [location] = useLocation();
-  const searchTicket = useHistoryState<{ textSearchTicket?: string } | null>()?.textSearchTicket;
-  const sourceHighlight = new URLSearchParams(useSearch()).get('highlight');
+  const navigation = useHistoryState<{ textSearchTicket?: string } | null>();
+  const searchTicket = navigation?.textSearchTicket;
+  const searchParams = new URLSearchParams(useSearch());
+  const sourceHighlight = searchParams.get('highlight');
+  const evidencePage = searchParams.get('evidencePage');
   const jumpedHighlight = useRef<string | null>(null);
   const questions = useSelectionQuestions(paperId);
   const openQuestions = questions.open;
@@ -259,6 +262,21 @@ function ReaderViewer({ paperId, pdfDocument, initialPosition }: { paperId: stri
       if (useReaderStore.getState().navigator === nav) registerNavigator(null);
     };
   }, [viewer, registerNavigator, getViewer, beforeJump, goBack]);
+
+  // A manual relation stores a PDF page, not a quote. Wait for the normal navigator to own this document.
+  useEffect(() => {
+    if (!viewer || !evidencePage || !/^[1-9]\d*$/.test(evidencePage)) return;
+    const page = Number(evidencePage);
+    const jump = () => {
+      if (!viewer.pagesCount) return;
+      viewer.eventBus.off('pagesinit', jump);
+      if (page <= viewer.pagesCount) useReaderStore.getState().jumpToPage(page);
+      else setNotice('저장된 근거 쪽이 현재 PDF에 없습니다.');
+    };
+    viewer.eventBus.on('pagesinit', jump);
+    jump();
+    return () => viewer.eventBus.off('pagesinit', jump);
+  }, [viewer, evidencePage, navigation]);
 
   // A review card carries the persisted highlight id, including after the reader remounts.
   useEffect(() => {

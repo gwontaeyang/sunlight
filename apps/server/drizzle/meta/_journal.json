@@ -50,6 +50,13 @@
       "when": 1796129394439,
       "tag": "0006_page_bookmarks",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796130569328,
+      "tag": "0007_manual_relations",
+      "breakpoints": true
     }
   ]
 }

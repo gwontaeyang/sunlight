@@ -451,6 +451,23 @@ export const pageBookmarks = sqliteTable(
   (t) => [primaryKey({ columns: [t.paperId, t.page] })],
 );
 
+// Only researcher-authored interpretations are written here. Cited works stay in paperReferences.
+export const paperRelations = sqliteTable(
+  'paper_relations',
+  {
+    id: id(),
+    sourcePaperId: text('sourcePaperId').notNull().references(() => papers.id, { onDelete: 'cascade' }),
+    targetPaperId: text('targetPaperId').notNull().references(() => papers.id, { onDelete: 'cascade' }),
+    stance: text('stance', { enum: ['supports', 'disputes', 'related'] }).notNull(),
+    note: text('note').notNull(),
+    sourcePage: integer('sourcePage'),
+    targetPage: integer('targetPage'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index('paper_relations_source_idx').on(t.sourcePaperId), index('paper_relations_target_idx').on(t.targetPaperId)],
+);
+
 export const readingProgress = sqliteTable(
   'reading_progress',
   {

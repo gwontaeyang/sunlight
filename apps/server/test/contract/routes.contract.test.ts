@@ -51,6 +51,10 @@ const APPENDIX_A: Record<string, [owner: 'A' | 'B' | 'supervisor', milestone: 0 
   'POST /papers/import-ris': ['A', 3],
   'POST /references/find': ['A', 3],
   'GET /papers/:id/references/compare/:otherId': ['A', 3],
+  'GET /papers/:id/relations': ['A', 3],
+  'POST /papers/:id/relations': ['A', 3],
+  'PUT /relations/:id': ['A', 3],
+  'DELETE /relations/:id': ['A', 3],
   'GET /collections': ['A', 4],
   'POST /collections': ['A', 4],
   'PATCH /collections/:id': ['A', 4],
@@ -166,7 +170,7 @@ describe('routes over HTTP (seed DB + MockLlm)', () => {
     const res = await call('GET', '/health');
     expect(res.status).toBe(200);
     const body = (API_SCHEMAS.health as RouteSchemas).response!.parse(JSON.parse(res.text));
-    expect(body).toMatchObject({ ok: true, db: { ok: true, lastMigration: '0006_page_bookmarks' }, llm: 'mock' });
+    expect(body).toMatchObject({ ok: true, db: { ok: true, lastMigration: '0007_manual_relations' }, llm: 'mock' });
   });
 
   it('GET /papers and GET /papers/:id match the schemas', async () => {

@@ -109,6 +109,8 @@ Open **공부** (Study path) and choose **공부 자료 만들기**. It works fr
 
 In the 참고문헌 panel, a reference without an ID gets a **찾아보기** button that searches arXiv and Crossref by title. Import an arXiv match straight into your library, open a DOI, or download a freely available PDF — and when only a DOI is available, Sunlight says so instead of guessing.
 
+Under **내 논문 관계 메모**, choose a second library paper and record how the first supports, disputes, or relates to it. Both papers show your interpretation in the direction you entered it. You can save a PDF page for each side and return to the evidence.
+
 ## AI settings
 
 Open **설정** (Settings) from the library or reader to choose how Sunlight reaches Claude. If you are already signed in to the `claude` CLI on this computer, choose **Claude Code 구독** to use your subscription. To use your own Anthropic key instead, follow the three steps below.

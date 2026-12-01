@@ -12,6 +12,7 @@ export const qk = {
   // M2
   structure: (paperId: string) => ['structure', paperId] as const,
   notes: (paperId: string) => ['notes', paperId] as const,
+  relations: (paperId: string) => ['papers', 'manualRelations', paperId] as const,
   bookmarks: (paperId: string) => ['bookmarks', paperId] as const,
   progress: (paperId: string) => ['progress', paperId] as const,
   cards: (paperId: string) => ['cards', paperId] as const,

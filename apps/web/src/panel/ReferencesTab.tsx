@@ -7,6 +7,7 @@ import { LoadError } from './loadError';
 import { usePanelApi } from './panelApi';
 import { ReferenceActions } from './ReferenceActions';
 import { ReferenceFinder } from './ReferenceFinder';
+import { ManualRelations } from './ManualRelations';
 import { ReferenceComparison } from './ReferenceComparison';
 import { NoStructureNotice, scrollIntoViewSafe } from './structureNotice';
 
@@ -45,6 +46,7 @@ interface ReferencesTabProps {
 export function ReferencesTab({ uploaded, ...props }: ReferencesTabProps) {
   return (
     <div data-testid="pn-references-tab" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <ManualRelations key={'relations-' + props.paperId} paperId={props.paperId} />
       <ReferenceComparison key={props.paperId} paperId={props.paperId} />
       {uploaded
         ? <p className="text-sl-reading text-sl-body">이 PDF의 참고문헌은 자동으로 색인되지 않습니다. 논문 끝의 참고문헌 목록에서 확인하세요.</p>

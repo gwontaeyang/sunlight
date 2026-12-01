@@ -12,6 +12,7 @@ import { SettingsLink, AiSetupHint, useAiSettings } from '../settings/SettingsPa
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearch } from 'wouter';
+import { useHistoryState } from 'wouter/use-browser-location';
 import type { PaperDetailDto } from '@study-paper/shared/contracts/api';
 import { api } from '../api/client';
 import { qk } from '../api/queryKeys';
@@ -110,6 +111,11 @@ export function ReaderPage({ paperId }: { paperId: string }) {
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
 
   const [studyPaper, setStudyPaper] = useState<{ id: string; open: boolean } | null>(null);
+  const evidencePage = search.get('evidencePage');
+  const navigation = useHistoryState();
+  useEffect(() => {
+    if (evidencePage) setStudyPaper(null);
+  }, [evidencePage, navigation]);
   const studyOpen = studyPaper?.id === paperId && studyPaper.open;
   const studyToggle = useRef<HTMLButtonElement>(null);
   const closeStudy = () => {
