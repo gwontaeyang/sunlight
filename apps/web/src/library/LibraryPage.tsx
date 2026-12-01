@@ -7,7 +7,7 @@ import { SettingsLink, AiSetupHint } from '../settings/SettingsPage';
 // (their papers.get is read only to find a running upgrade job after a reload — structureUpgrade.job).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import type { ImportPaperResponse, PaperSummaryDto } from '@study-paper/shared/contracts/api';
 import { api } from '../api/client';
 import { qk } from '../api/queryKeys';
@@ -17,6 +17,8 @@ import { ThemeSwitch } from '../ui/theme';
 import { useStudyProgress } from '../study/StudyRunProvider';
 import { PdfUpload } from './PdfUpload';
 import { UploadPaperTitle } from './UploadPaperTitle';
+import { TextSearch } from './TextSearch';
+import { openTextSearchHit } from '../viewer/searchJump';
 import { aiStatus } from './readiness';
 import { StructureBadge, StructureUpgradeControl } from './StructureUpgrade';
 
@@ -52,6 +54,7 @@ const TONE: Record<string, string> = {
 export const CHIP = 'inline-flex shrink-0 items-center rounded-sl-chip border px-1.5 text-sl-label whitespace-nowrap';
 
 export function LibraryPage() {
+  const [, navigate] = useLocation();
   const qc = useQueryClient();
   const { jobs, watch } = useJobProgress();
   const [input, setInput] = useState('');
@@ -131,6 +134,9 @@ export function LibraryPage() {
             {message.text}
           </p>
         )}
+        <div className="mt-6">
+          <TextSearch onHit={hit => openTextSearchHit(hit, navigate, false)} />
+        </div>
         <div className="mt-6">
           {papers.isLoading && <p className="text-sl-ui text-sl-meta">불러오는 중…</p>}
           {papers.isError && <p className="text-sl-ui text-red-700">목록을 불러오지 못했습니다: {(papers.error as Error).message}</p>}

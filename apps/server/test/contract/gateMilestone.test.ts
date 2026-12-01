@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { gateStage, routeDue, ROUTE_MANIFEST, GATED_STAGE, GATED_MILESTONE } from '@study-paper/shared/contracts/routeManifest';
+import { gateStage, routeDue, ROUTE_MANIFEST, GATED_STAGE, GATED_MILESTONE, type GateStage } from '@study-paper/shared/contracts/routeManifest';
 import { gateMilestone } from '../helpers/gate';
 import { TASK_SPECS } from '@study-paper/shared/contracts/tasks';
 import { REPO_ROOT } from '../helpers/proc';
@@ -29,13 +29,13 @@ describe('gateMilestone: SP_GATE_MILESTONE only raises the gate', () => {
 
 describe('M3 stage gates', () => {
   it('never lowers an accepted stage, rejects typos and opens c2, study, upload and reference search routes at their own stages', () => {
-    expect(GATED_STAGE).toBe('selection-review');
+    expect(GATED_STAGE).toBe('text-search');
     expect(gateStage(undefined)).toBe(GATED_STAGE);
-    expect(gateStage('c2')).toBe('selection-review');
+    expect(gateStage('c2')).toBe('text-search');
     expect(gateStage('a', 'c1')).toBe('c1');
     expect(gateStage('d', 'c1')).toBe('d');
     expect(() => gateStage('C1')).toThrow(/SP_GATE_STAGE/);
-    const due = (stage: 'a' | 'c2' | 'study' | 'upload' | 'ref-find' | 'overview' | 'selection-review' | 'b' | 'c1') => ROUTE_MANIFEST.filter((r) => r.milestone > 2 && routeDue(r, 2, stage)).map((r) => r.route);
+    const due = (stage: GateStage) => ROUTE_MANIFEST.filter((r) => r.milestone > 2 && routeDue(r, 2, stage)).map((r) => r.route);
     expect(due('a')).toEqual([]);
     expect(due('c2')).toEqual(['settings.get', 'settings.put', 'settings.secret.put', 'settings.secret.delete', 'settings.secret.check', 'usage.summary']);
     expect(due('study')).toEqual([...due('c2'), 'studyPath.get', 'studyPath.generate', 'studyPath.check']);
@@ -43,10 +43,11 @@ describe('M3 stage gates', () => {
     expect(due('ref-find')).toEqual([...due('upload'), 'references.find']);
     expect(due('overview')).toEqual([...due('ref-find'), 'overview.get', 'overview.generate']);
     expect(due('selection-review')).toEqual([...due('overview'), 'review.queue', 'review.stats', 'review.grade', 'review.cards.create', 'reviewCards.fromSelection']);
-    expect(due('b')).toEqual(due('selection-review'));
-    expect(due('c1')).toEqual(due('selection-review'));
+    expect(due('text-search')).toEqual([...due('selection-review'), 'papers.searchText']);
+    expect(due('b')).toEqual(due('text-search'));
+    expect(due('c1')).toEqual(due('text-search'));
     expect(ROUTE_MANIFEST.filter((r) => r.milestone === 4)).toHaveLength(11);
-    expect(ROUTE_MANIFEST).toHaveLength(68);
+    expect(ROUTE_MANIFEST).toHaveLength(69);
     expect(Object.values(TASK_SPECS).filter((s) => s.milestone === 4).map((s) => s.id)).toEqual(['cards_from_highlights', 'explain_back_grade', 'pdf_metadata']);
   });
 });

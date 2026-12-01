@@ -31,17 +31,18 @@ export function pageDiv(viewer: ViewerLike, page: number): HTMLElement | null {
 }
 
 /** Resolves with the text layer of `page` once pdf.js finished rendering it (endOfContent appended). */
-export async function waitForTextLayer(viewer: ViewerLike, page: number, timeoutMs = TEXT_LAYER_TIMEOUT_MS): Promise<Element | null> {
+export async function waitForTextLayer(viewer: ViewerLike, page: number, timeoutMs = TEXT_LAYER_TIMEOUT_MS, signal?: AbortSignal): Promise<Element | null> {
   const t0 = Date.now();
-  for (;;) {
+  while (!signal?.aborted) {
     const layer = pageDiv(viewer, page)?.querySelector('.textLayer');
     if (layer?.querySelector('.endOfContent')) return layer;
     if (Date.now() - t0 > timeoutMs) return null;
     await sleep(50);
   }
+  return null;
 }
 
-export type FlashTestId = 'citation-flash' | 'rd-eq-flash' | 'rd-section-flash';
+export type FlashTestId = 'citation-flash' | 'rd-eq-flash' | 'rd-section-flash' | 'rd-search-hit';
 
 /** Draws a temporary overlay of NormRects on a page (removed after FLASH_MS). Returns the overlay element. */
 export function flashRects(pageEl: HTMLElement, rects: readonly NormRect[], text: string, ms = FLASH_MS, testId: FlashTestId = 'citation-flash'): HTMLElement {
@@ -61,7 +62,7 @@ export function flashRects(pageEl: HTMLElement, rects: readonly NormRect[], text
   return overlay;
 }
 
-function scrollIntoViewCentered(el: Element | null | undefined) {
+export function scrollIntoViewCentered(el: Element | null | undefined) {
   if (el && typeof (el as HTMLElement).scrollIntoView === 'function') (el as HTMLElement).scrollIntoView({ block: 'center', inline: 'nearest' });
 }
 

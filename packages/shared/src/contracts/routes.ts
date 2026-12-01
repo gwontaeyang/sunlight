@@ -19,6 +19,7 @@ export const ROUTES = [
   { id: 'papers.import', method: 'POST', path: '/papers/import', response: 'json' },
   { id: 'jobs.events', method: 'GET', path: '/jobs/:id/events', response: 'sse' },
   { id: 'papers.list', method: 'GET', path: '/papers', response: 'json' },
+  { id: 'papers.searchText', method: 'POST', path: '/papers/search-text', response: 'json' },
   { id: 'papers.get', method: 'GET', path: '/papers/:id', response: 'json' },
   { id: 'papers.patch', method: 'PATCH', path: '/papers/:id', response: 'json' },
   { id: 'papers.delete', method: 'DELETE', path: '/papers/:id', response: 'empty' },

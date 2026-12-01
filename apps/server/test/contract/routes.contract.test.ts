@@ -24,6 +24,7 @@ const APPENDIX_A: Record<string, [owner: 'A' | 'B' | 'supervisor', milestone: 0 
   'POST /papers/import': ['A', 1],
   'GET /jobs/:id/events': ['A', 1],
   'GET /papers': ['A', 1],
+  'POST /papers/search-text': ['A', 3],
   'GET /papers/:id': ['A', 1],
   'PATCH /papers/:id': ['A', 1],
   'DELETE /papers/:id': ['A', 1],

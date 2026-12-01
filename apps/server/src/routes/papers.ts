@@ -14,6 +14,7 @@ import { resetStoredCooldown } from '../ingest/cooldownStore';
 import { aiAvailability } from '../ingest/readiness';
 import { DELETE_WAIT_MS, ingestService, INGEST_KINDS, latestJob, PDF_FILE, peekIngest, UPGRADE_KINDS } from '../ingest/pipeline';
 import { structureUpgradeState } from '../ingest/structureUpgradeState';
+import { searchPaperText } from '../paperTextSearch';
 import { clearPaperResultRaw } from '../resultRetention';
 
 type PaperRow = typeof papers.$inferSelect;
@@ -219,6 +220,11 @@ const papersHandlers: RouteModule = (deps) => ({
   'papers.list': (c) => {
     const rows = deps.db.select().from(papers).orderBy(desc(papers.createdAt)).all();
     return routeJson(c, 'papers.list', { papers: rows.filter((p) => p.deletingAt === null).map(toPaperSummary) });
+  },
+  'papers.searchText': async (c) => {
+    const body = await routeBody(c, 'papers.searchText');
+    const signal = AbortSignal.any([c.req.raw.signal, deps.shutdown]);
+    return routeJson(c, 'papers.searchText', await searchPaperText(deps.paths.dbFile, body, signal));
   },
   'papers.get': (c) => {
     const { id } = routeParams(c, 'papers.get');

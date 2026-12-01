@@ -19,6 +19,7 @@ import { isPdfOnlyUpload } from '@study-paper/shared/contracts/domain';
 import { UploadedPaperContext } from '../markdown/chips';
 import { SidePanel } from '../panel/SidePanel';
 import { aiStatus } from '../library/readiness';
+import { ReaderTextSearch } from '../library/TextSearch';
 import { StructureUpgradeControl } from '../library/StructureUpgrade';
 import { useUpgradeStore } from '../library/upgrade';
 import { useReaderStore, type PaperState } from '../state/readerStore';
@@ -166,6 +167,7 @@ export function ReaderPage({ paperId }: { paperId: string }) {
             <Icon name="outline" size={18} />
           </button>
           <PaperInfoButton paper={p} />
+          {p && <ReaderTextSearch paperId={paperId} onReveal={() => setStudyPaper(null)} />}
           <span className="mx-1 h-[17px] w-px bg-sl-line" aria-hidden="true" />
           <div ref={setBarSlot} className="flex items-center gap-0.5" data-testid="rd-bar-viewer" />
           <button

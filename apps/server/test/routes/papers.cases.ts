@@ -88,6 +88,12 @@ export const cases: RouteCase[] = [
   { route: 'papers.import', name: 'missing clientRequestId', expect: 'validation', body: { input: '2209.15397' } },
 
   // papers.list / papers.get / papers.pdf
+  {
+    route: 'papers.searchText', name: 'finds text on an indexed page', expect: 'ok',
+    body: { paperId: SEED_PAPER_ID, query: 'registration' },
+    check: (r) => expect(r.json).toMatchObject({ hasText: true, hits: expect.arrayContaining([expect.objectContaining({ paperId: SEED_PAPER_ID, page: 1 })]) }),
+  },
+  { route: 'papers.searchText', name: 'requires a non-blank query', expect: 'validation', body: { query: '  ' } },
   { route: 'papers.list', name: 'lists the seed paper', expect: 'ok', check: (r) => expect((r.json as { papers: { id: string }[] }).papers.map((p) => p.id)).toContain(SEED_PAPER_ID) },
   { route: 'papers.get', name: 'seed paper detail (no job → lastJob null)', expect: 'ok', params: { id: SEED_PAPER_ID }, check: (r) => expect((r.json as PaperDetailDto).lastJob).toBeNull() },
   {

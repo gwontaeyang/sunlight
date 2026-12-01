@@ -4,6 +4,12 @@ import type { SVGProps } from 'react';
 
 const PATHS = {
   library: <path d="M5 4.5v15M9 4.5v15M13 5.3l4.4 14M3.5 19.5h17" />,
+  search: (
+    <>
+      <circle cx="10" cy="10" r="5.75" />
+      <path d="m14.25 14.25 5.25 5.25" />
+    </>
+  ),
   sun: (
     <>
       <circle cx="12" cy="12" r="3.75" />

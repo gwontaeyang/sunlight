@@ -190,6 +190,31 @@ export const PaperDetailDto = PaperSummaryDto.extend({
   structureUpgrade: StructureUpgradeDto,
 });
 export const ListPapersResponse = z.object({ papers: z.array(PaperSummaryDto) });
+export const TEXT_SEARCH_QUERY_MAX = 128;
+export const TEXT_SEARCH_HIT_LIMIT = 100;
+export const PaperTextSearchRequest = z.object({
+  query: z.string().trim().min(1).max(TEXT_SEARCH_QUERY_MAX),
+  paperId: IdSchema.optional(),
+  // The reader requests its own matches and other papers separately, with an independent limit for each.
+  excludePaperId: IdSchema.optional(),
+}).refine(body => body.paperId === undefined || body.excludePaperId === undefined, 'select one search scope');
+/** Offsets are half-open UTF-16 positions in the original page_texts.text. The display match
+ * collapses whitespace across PDF line wraps. A plain-text occurrence carries no citation status. */
+export const PaperTextSearchHit = z.object({
+  paperId: IdSchema,
+  title: z.string(),
+  page: PageNumberSchema,
+  start: z.number().int().nonnegative(),
+  end: z.number().int().positive(),
+  before: z.string(),
+  match: z.string().min(1),
+  after: z.string(),
+});
+export const PaperTextSearchResponse = z.object({
+  hits: z.array(PaperTextSearchHit).max(TEXT_SEARCH_HIT_LIMIT),
+  truncated: z.boolean(),
+  hasText: z.boolean(),
+});
 export const ImportPaperRequest = z.object({ input: z.string().min(1).max(LIMITS.importInputChars), clientRequestId: ClientRequestId });
 export const ImportPaperResponse = z.object({
   paperId: IdSchema,
@@ -657,6 +682,7 @@ export const API_SCHEMAS = {
   'papers.import': { body: ImportPaperRequest, response: ImportPaperResponse },
   'jobs.events': { params: IdParams, response: null },
   'papers.list': { response: ListPapersResponse },
+  'papers.searchText': { body: PaperTextSearchRequest, response: PaperTextSearchResponse },
   'papers.get': { params: IdParams, response: PaperDetailDto },
   'papers.patch': { params: IdParams, body: PatchPaperRequest, response: PaperDetailDto },
   'papers.delete': { params: IdParams, response: null },
@@ -751,6 +777,8 @@ export type ReferenceDto = z.infer<typeof ReferenceDto>;
 export type CardItemDto = z.infer<typeof CardItemDto>;
 export type ListThreadsResponse = z.infer<typeof ListThreadsResponse>;
 export type ListPapersResponse = z.infer<typeof ListPapersResponse>;
+export type PaperTextSearchHit = z.infer<typeof PaperTextSearchHit>;
+export type PaperTextSearchResponse = z.infer<typeof PaperTextSearchResponse>;
 export type ImportPaperRequest = z.infer<typeof ImportPaperRequest>;
 export type ImportPaperResponse = z.infer<typeof ImportPaperResponse>;
 export type HighlightDto = z.infer<typeof HighlightDto>;

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Citation } from '@study-paper/shared/contracts/domain';
 import { quoteEqualsN1 } from '@study-paper/shared/anchor/matchQuote';
 import { createNavigator, FLASH_MS, type ViewerLike } from '../../src/viewer/jump';
+import { finishTextSearchJump, jumpToTextSearchHit, openTextSearchHit, pendingTextSearchHit } from '../../src/viewer/searchJump';
 
 const PAGE_TEXT = [
   ['SYNTHETIC TEST PAPER - NOT A REAL PUBLICATION'],
@@ -146,5 +147,87 @@ describe('jumpToAnchor', () => {
     const parts = pages[1]!.querySelectorAll<HTMLElement>('.sp-flash-part');
     expect(parts).toHaveLength(2);
     expect(parts[0]!.style.top).toBe('20%');
+  });
+});
+
+describe('plain text search navigation', () => {
+  const start = TEXT.lastIndexOf('robust kernel');
+  const hit = { paperId: 'paper-a', page: 2, start, end: start + 13, before: 'The ', match: 'robust kernel', after: ' down-weights outliers.' };
+  const signal = () => new AbortController().signal;
+
+  it('waits for a virtual page and uses the selected occurrence, even when the same words appear twice', async () => {
+    vi.useFakeTimers();
+    const pages = [makePage(1), makePage(2, false)];
+    const viewer = fakeViewer(pages);
+    const jump = jumpToTextSearchHit(viewer, hit, signal());
+    expect(viewer.scrollPageIntoView).toHaveBeenCalledWith({ pageNumber: 2 });
+    expect(pages[1]!.querySelector('[data-testid="rd-search-hit"]')).toBeNull();
+    // Give each of the two occurrences a different on-screen coordinate.
+    rectsSpy.mockImplementation(function (this: Range) {
+      const x = this.startContainer.textContent?.includes('down-weights') ? 260 : 10;
+      return [{ left: x, top: 20, width: 100, height: 12, right: x + 100, bottom: 32 }] as unknown as DOMRectList;
+    });
+    pages[1]!.querySelector('.textLayer')!.innerHTML = pages[0]!.querySelector('.textLayer')!.innerHTML;
+    await vi.advanceTimersByTimeAsync(55);
+    expect(await jump).toBe('located');
+    const flash = pages[1]!.querySelector<HTMLElement>('[data-testid="rd-search-hit"]')!;
+    expect(flash.dataset.start).toBe(String(start));
+    expect(flash.querySelector<HTMLElement>('.sp-flash-part')?.style.left).toBe(`${260 / 600 * 100}%`);
+    expect(document.querySelector('[data-testid="citation-flash"]')).toBeNull();
+  });
+
+  it('uses raw offsets for a line-wrapped phrase whose display match has a single space', async () => {
+    const page = makePage(1);
+    const raw = 'robust kernel.\nThe robust';
+    const offset = TEXT.indexOf(raw);
+    const result = await jumpToTextSearchHit(fakeViewer([page]), {
+      ...hit, page: 1, start: offset, end: offset + raw.length, before: '', after: '', match: 'robust kernel. The robust',
+    }, signal());
+    expect(result).toBe('located');
+    expect(page.querySelector<HTMLElement>('.sp-flash')?.dataset.flashText).toBe(raw);
+  });
+
+  it('stays on the requested page when reindexing changes the text or its context; a removed page does not scroll', async () => {
+    const page = makePage(2);
+    const viewer = fakeViewer([makePage(1), page]);
+    const textNode = page.querySelectorAll('span')[4]!.firstChild as Text;
+    textNode.data = 'Our robust kernel down-weights outliers.'; // same offset and words, different sentence.
+    expect(await jumpToTextSearchHit(viewer, hit, signal())).toBe('page_only');
+    textNode.data = 'The other  method down-weights outliers.';
+    expect(await jumpToTextSearchHit(viewer, hit, signal())).toBe('page_only');
+    expect(await jumpToTextSearchHit(viewer, { ...hit, page: 4 }, signal())).toBe('no_page');
+    expect(viewer.scrollPageIntoView.mock.calls).toEqual([[{ pageNumber: 2 }], [{ pageNumber: 2 }]]);
+    expect(page.querySelector('.sp-flash')).toBeNull();
+  });
+
+  it('cancels an old request while its text layer is rendering', async () => {
+    vi.useFakeTimers();
+    const page = makePage(2, false);
+    const controller = new AbortController();
+    const jump = jumpToTextSearchHit(fakeViewer([makePage(1), page]), hit, controller.signal);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(55);
+    expect(await jump).toBe('cancelled');
+    expect(page.querySelector('.sp-flash')).toBeNull();
+  });
+
+  it('uses a single-use paper-scoped ticket; navigation history carries no PDF text', () => {
+    const navigate = vi.fn();
+    openTextSearchHit(hit, navigate, false);
+    const [url, options] = navigate.mock.calls[0]!;
+    expect(url).toBe('/paper/paper-a');
+    expect(options.replace).toBe(false);
+    expect(Object.keys(options.state)).toEqual(['textSearchTicket']);
+    const ticket: string = options.state.textSearchTicket;
+    expect(pendingTextSearchHit('other', ticket)).toBeNull();
+    expect(pendingTextSearchHit(hit.paperId, ticket)).toBe(hit);
+    openTextSearchHit(hit, navigate, true);
+    expect(navigate.mock.calls[1]![1].replace).toBe(true);
+    const nextTicket = navigate.mock.calls[1]![1].state.textSearchTicket;
+    finishTextSearchJump(ticket);
+    expect(pendingTextSearchHit(hit.paperId, ticket)).toBeNull();
+    expect(pendingTextSearchHit(hit.paperId, nextTicket)).toBe(hit);
+    finishTextSearchJump(nextTicket);
+    expect(pendingTextSearchHit(hit.paperId, nextTicket)).toBeNull();
   });
 });
