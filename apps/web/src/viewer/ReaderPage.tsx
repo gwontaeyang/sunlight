@@ -28,6 +28,7 @@ import { useThemeStore } from '../ui/theme';
 import { Outline } from './Outline';
 import { StudyPathView } from './StudyPathView';
 import { PdfReader } from './PdfReader';
+import { ReferenceLinksProvider } from './ReferenceLinksContext';
 import { LeftRail, OUTLINE_DOCK_MIN_PX, PaperInfoButton, PaperToneToggle, ReaderBarSlot, useMediaQuery, useReaderUiStore } from './ReaderChrome';
 
 export const PAPER_POLL_MS = 1500;
@@ -112,6 +113,7 @@ export function ReaderPage({ paperId }: { paperId: string }) {
   const outline = p && <Outline paperId={paperId} uploaded={pdfOnly} upgradeAvailable={p.structureUpgrade.available} upgradeJob={p.structureUpgrade.job} />;
   const ai = p ? aiStatus(p) : null;
   return (
+    <ReferenceLinksProvider key={paperId}>
     <UploadedPaperContext.Provider value={pdfOnly}>
     <div
       className="sl-reader grid h-full bg-sl-surface text-sl-ink"
@@ -251,5 +253,6 @@ export function ReaderPage({ paperId }: { paperId: string }) {
         overviewUnavailable={!hasProvider ? '설정에서 AI 사용 방식을 선택하세요.' : !ai?.available ? ai?.text ?? '논문 색인을 확인하고 있습니다.' : undefined} />
     </div>
     </UploadedPaperContext.Provider>
+    </ReferenceLinksProvider>
   );
 }

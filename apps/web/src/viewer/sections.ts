@@ -140,20 +140,28 @@ function rectY(r: Pick<NormRect, 'y' | 'h'>): number {
 
 /** The section of a selection: the last heading at or before its first rect in reading order (page, column, y). */
 export function sectionAtRect(sections: readonly SectionDto[], rect: NormRect | null | undefined): string | null {
-  if (!rect) return null;
+  return createSectionLocator(sections)(rect);
+}
+
+/** Prepare the same heading order once for many selections/annotation rectangles in one paper. */
+export function createSectionLocator(sections: readonly SectionDto[]) {
   const hs = placed(sections);
-  const col = rectColumn(isTwoColumn(hs), rect);
-  const y = rectY(rect);
-  let current: string | null = null;
-  let bestOrdinal = -Infinity;
-  for (const h of hs) {
-    const before = h.page < rect.page || (h.page === rect.page && (h.column < col || (h.column === col && h.y <= y)));
-    if (before && h.ordinal >= bestOrdinal) {
-      bestOrdinal = h.ordinal;
-      current = h.id;
+  const two = isTwoColumn(hs);
+  return (rect: NormRect | null | undefined): string | null => {
+    if (!rect) return null;
+    const col = rectColumn(two, rect);
+    const y = rectY(rect);
+    let current: string | null = null;
+    let bestOrdinal = -Infinity;
+    for (const h of hs) {
+      const before = h.page < rect.page || (h.page === rect.page && (h.column < col || (h.column === col && h.y <= y)));
+      if (before && h.ordinal >= bestOrdinal) {
+        bestOrdinal = h.ordinal;
+        current = h.id;
+      }
     }
-  }
-  return current;
+    return current;
+  };
 }
 
 /**

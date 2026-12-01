@@ -5,8 +5,8 @@
 // are <a href="https://…"> in a section without that attribute. One capture-phase click handler on the reader
 // decides before pdf.js does:
 //   ① internal link to a citation destination (named destination `cite.…`, the hyperref / natbib / biblatex name of a
-//      bibliography entry) whose rect holds exactly one citation number in the text layer ("[12]", "12", "12,") and
-//      the paper's references have exactly ONE item with that ordinal or label → focus the references panel, no move.
+//      bibliography entry) whose rect holds exactly one citation number in the text layer ("[12]", "12", "12,"):
+//      focus the panel only when that unique numbered item agrees with the resolved PDF destination.
 //      Fix round 1 (C-R1-03): figure, equation, footnote, algorithm and section links also show a single number
 //      ("Fig. 3", "(5)", a footnote mark), so the number alone never makes a link a citation: any other named
 //      destination (`figure.…`, `equation.…`, `Hfootnote.…`, `algocf.…`, …) and every explicit destination is ②
@@ -14,6 +14,7 @@
 //   ③ http(s) link → confirm showing the host, then a new tab (noopener noreferrer); every other scheme is ignored
 // The number is read only from the text layer glyphs inside the link rect (bounded work); nothing is guessed.
 import type { ReferenceDto } from '@study-paper/shared/contracts/api';
+import type { ReferenceTarget } from './referenceIndex';
 
 /** "[12]", "12", "12," / "12;" / "12]" — one number of 1–3 digits (BRIEF_C C4). */
 export const CITATION_NUMBER_RE = /^\[?\s*(\d{1,3})\s*[\],;]?$/;
@@ -67,7 +68,7 @@ export function isCitationDestination(href: string | null): boolean {
   return /^cite\./.test(namedDestination(href) ?? '');
 }
 
-/** What a link with this href does. `internal` = pdf.js marked it as an internal link (see isInternalLink). */
+/** Initial classification; a reference candidate still needs destination confirmation before opening its panel. */
 export function classifyLink(o: { href: string | null; internal: boolean; text: string; references: readonly ReferenceDto[] }): LinkDecision {
   if (o.internal) {
     if (!isCitationDestination(o.href)) return { kind: 'internal' };
@@ -126,7 +127,10 @@ export function textInRect(layer: Element, rect: BoxLike, maxChars = LINK_TEXT_M
 
 export interface LinkHandlerContext {
   references(): readonly ReferenceDto[];
-  /** ① a citation number with exactly one reference. */
+  lookup(page: number, annotationId: string): Promise<ReferenceTarget | null>;
+  isCurrent(): boolean;
+  followDestination(name: string): void;
+  /** ① both the citation number and PDF destination identify this one reference. */
   focusReference(ordinal: number): void;
   /** ② before pdf.js follows an internal link. */
   beforeInternalJump(): void;
@@ -150,7 +154,7 @@ export function isInternalLink(a: Element): boolean {
  * an internal one is dropped (a new tab of "#dest" is no place in this paper). Other auxclick buttons (right click)
  * are left to the browser.
  */
-export function handleLinkClick(e: MouseEvent, ctx: LinkHandlerContext): void {
+export async function handleLinkClick(e: MouseEvent, ctx: LinkHandlerContext): Promise<void> {
   const target = e.target as Element | null;
   const a = target?.closest?.('.annotationLayer a') as HTMLAnchorElement | null;
   if (!a) return;
@@ -172,15 +176,33 @@ export function handleLinkClick(e: MouseEvent, ctx: LinkHandlerContext): void {
     const box = (a.closest('section') ?? a).getBoundingClientRect();
     if (layer) text = textInRect(layer, box);
   }
-  const d = classifyLink({ href, internal, text, references: ctx.references() });
+  const references = ctx.references();
+  const d = classifyLink({ href, internal, text, references });
   if (d.kind === 'internal') {
     ctx.beforeInternalJump();
     return; // pdf.js follows the link
   }
+  if (d.kind === 'reference') {
+    const name = namedDestination(href);
+    const id = a.closest<HTMLElement>('[data-annotation-id]')?.dataset.annotationId;
+    const page = Number(a.closest<HTMLElement>('.page')?.dataset.pageNumber);
+    if (!name || !id || !Number.isSafeInteger(page) || page < 1) { ctx.beforeInternalJump(); return; }
+    e.preventDefault(); // the normal jump must wait until the destination has been checked
+    e.stopPropagation();
+    const resolved = await ctx.lookup(page, id).catch(() => null);
+    if (!ctx.isCurrent() || !a.isConnected) return;
+    const byOrdinal = references.filter(r => r.ordinal === d.referenceOrdinal);
+    if (resolved?.kind === 'reference' && byOrdinal.length === 1 && byOrdinal[0]!.id === resolved.reference.id) {
+      ctx.focusReference(d.referenceOrdinal);
+    } else {
+      ctx.beforeInternalJump();
+      ctx.followDestination(name);
+    }
+    return;
+  }
   e.preventDefault();
   e.stopPropagation();
-  if (d.kind === 'reference') ctx.focusReference(d.referenceOrdinal);
-  else if (d.kind === 'external') ctx.confirmExternal(d.url, d.host);
+  if (d.kind === 'external') ctx.confirmExternal(d.url, d.host);
 }
 
 /** Opens a confirmed external link in a new tab without opener / referrer. */

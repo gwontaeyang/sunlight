@@ -4,8 +4,11 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EquationsTab } from '../../src/panel/EquationsTab';
 import { useReaderStore, type JumpResult } from '../../src/state/readerStore';
+import { useEquationMentions } from '../../src/viewer/ReferenceLinksContext';
 import { PAPER, renderWithApi, resetReader } from './panelHarness';
 import { structureFixture } from './structureFixture';
+
+vi.mock('../../src/viewer/ReferenceLinksContext', () => ({ useEquationMentions: vi.fn() }));
 
 /** IntersectionObserver stand-in: `visible` decides whether observed rows are reported in view. */
 let visible = true;
@@ -25,6 +28,7 @@ afterEach(() => {
 let jumpToEquation: ReturnType<typeof vi.fn<(id: string) => Promise<JumpResult>>>;
 let requestAction: ReturnType<typeof vi.fn<(a: unknown) => void>>;
 beforeEach(() => {
+  vi.mocked(useEquationMentions).mockReset();
   resetReader(true);
   jumpToEquation = vi.fn(async () => 'located' as JumpResult);
   requestAction = vi.fn<(a: unknown) => void>();
@@ -34,6 +38,48 @@ beforeEach(() => {
 const api = () => renderWithApi(<EquationsTab paperId={PAPER} />, (c) => (c.url === `/api/papers/${PAPER}/structure` ? { status: 200, json: structureFixture() } : undefined));
 
 describe('EquationsTab', () => {
+  it('opens an equation’s mention list on demand and jumps to the selected occurrence on a repeated page', async () => {
+    const target = { kind: 'equation' as const, equation: structureFixture().equations[0]! };
+    const rect = { page: 5, x: 0.25, y: 0.1, w: 0.02, h: 0.012 };
+    const otherRect = { ...rect, x: 0.75, y: 0.81 };
+    const jump = vi.spyOn(useReaderStore.getState(), 'jumpToAnchor');
+    vi.mocked(useEquationMentions).mockReturnValue({ status: 'partial', mentions: [
+      { page: 5, annotationId: 'a1', rect, sectionId: 'S2', target },
+      { page: 5, annotationId: 'a2', rect: otherRect, sectionId: null, target },
+    ] });
+    try {
+      api();
+      const toggle = await screen.findByRole('button', { name: '식 (1)을 본문에서 언급한 곳' });
+      expect(useEquationMentions).not.toHaveBeenCalled();
+      fireEvent.click(toggle);
+      expect(useEquationMentions).toHaveBeenCalledWith('E1', true);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      const list = screen.getByRole('list', { name: '수식을 언급한 본문 위치' });
+      expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.contains(list)).toBe(true);
+      expect(screen.getByRole('status').textContent).toContain('일부');
+      expect(within(list).getByRole('button', { name: /5쪽 · II Method/ })).toBeTruthy();
+      const second = within(list).getByRole('button', { name: /5쪽 · 절 미확인.*2번째/ });
+      fireEvent.click(second);
+      expect(jump).toHaveBeenCalledExactlyOnceWith({ kind: 'area', rects: [otherRect] });
+      second.focus();
+      fireEvent.keyDown(second, { key: 'Escape' });
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(toggle);
+    } finally {
+      jump.mockRestore();
+    }
+  });
+
+  it.each([
+    ['loading', '확인하는 중'], ['ready', '찾지 못했습니다'], ['error', '읽을 수 없습니다'],
+  ] as const)('reports %s separately from confirmed source locations', async (status, notice) => {
+    vi.mocked(useEquationMentions).mockReturnValue({ status, mentions: [] });
+    api();
+    fireEvent.click(await screen.findByRole('button', { name: '식 (1)을 본문에서 언급한 곳' }));
+    expect(screen.getByRole('status').textContent).toContain(notice);
+    expect(screen.queryByTestId('pn-eq-mention')).toBeNull();
+  });
+
   it('numbered equations with their section, unnumbered folded; KaTeX, \\Tr drawn, katexOk=false as code', async () => {
     api();
     const items = await screen.findAllByTestId('pn-eq-item');

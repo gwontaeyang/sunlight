@@ -5,22 +5,64 @@
 // KaTeX only for rows in view (IntersectionObserver). A failed structure load offers "다시 시도" (review D-I10-02). Owner D.
 // "깊이 읽기" only on numbered equations: the server reads in depth only a numbered equation of the paper and answers
 // 400 for any other equationId (review D-R3-03) — an unnumbered one is read through an area capture instead.
-import { memo, useEffect, useMemo } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { EquationDto, StructureResponse } from '@study-paper/shared/contracts/api';
 import { sectionById, useStructure } from '../api/structure';
 import { JumpNote, useEquationJump } from '../markdown/chips';
 import { CopyLatexButton, LatexView } from '../markdown/latex';
 import { LoadError } from './loadError';
 import { useReaderStore } from '../state/readerStore';
+import { useEquationMentions } from '../viewer/ReferenceLinksContext';
 import { usePanelApi } from './panelApi';
 import { NoStructureNotice, scrollIntoViewSafe } from './structureNotice';
 import { useSeen } from './useSeen';
+
+const MENTION_NOTICE = {
+  idle: '본문 링크를 확인하는 중입니다.',
+  loading: '본문 링크를 확인하는 중입니다.',
+  partial: '일부 본문 링크만 확인했습니다.',
+  unavailable: 'PDF가 준비되면 본문 링크를 확인할 수 있습니다.',
+  error: 'PDF의 본문 링크를 읽을 수 없습니다.',
+};
+
+function EquationMentionList({ equationId, structure }: { equationId: string; structure: StructureResponse }) {
+  // Mount only when the disclosure is open. All rows share the reader's index of PDF links.
+  const { status, mentions } = useEquationMentions(equationId, true);
+  const jump = useReaderStore(s => s.jumpToAnchor);
+  const empty = mentions.length === 0 ? '이 식으로 연결된 본문 링크를 찾지 못했습니다.' : null;
+  const notice = status === 'ready' ? empty : MENTION_NOTICE[status];
+  return (
+    <>
+      {notice && <p role="status" data-testid="pn-eq-mentions-status" className="py-1 text-sl-label text-sl-muted">{notice}</p>}
+      {mentions.length > 0 && (
+        <ol aria-label="수식을 언급한 본문 위치" className="list-decimal space-y-0.5 pl-5 text-sl-label text-sl-body">
+          {mentions.map(({ rect, sectionId, annotationId }, i) => {
+            const section = sectionId ? sectionById(structure, sectionId) : null;
+            return (
+              <li key={`${rect.page}:${annotationId}`}>
+                <button type="button" data-testid="pn-eq-mention"
+                  className="rounded-sl-control px-1 py-1 text-left text-sl-accent hover:underline focus-visible:outline-2"
+                  onClick={() => jump({ kind: 'area', rects: [rect] })}>
+                  {rect.page}쪽 · {section ? [section.number, section.title].filter(Boolean).join(' ') : '절 미확인'}
+                  <span className="sr-only"> · {i + 1}번째 언급으로 이동</span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </>
+  );
+}
 
 const EquationRow = memo(function EquationRow({ eq, structure, focusTick }: { eq: EquationDto; structure: StructureResponse; focusTick: number }) {
   const { ref, seen } = useSeen<HTMLLIElement>();
   const jump = useEquationJump();
   const requestAction = useReaderStore((s) => s.requestAction);
   const section = eq.sectionId ? sectionById(structure, eq.sectionId) : null;
+  const [mentionsOpen, setMentionsOpen] = useState(false);
+  const mentionsId = useId();
+  const mentionsButton = useRef<HTMLButtonElement>(null);
   const focused = focusTick > 0;
   useEffect(() => {
     if (focusTick > 0) scrollIntoViewSafe(ref.current);
@@ -42,6 +84,25 @@ const EquationRow = memo(function EquationRow({ eq, structure, focusTick }: { eq
           </button>
         )}
       </div>
+      {eq.number !== null && (
+        <div className="mt-1" onKeyDown={event => {
+          if (event.key === 'Escape' && mentionsOpen) {
+            event.stopPropagation();
+            setMentionsOpen(false);
+            mentionsButton.current?.focus();
+          }
+        }}>
+          <button ref={mentionsButton} type="button" data-testid="pn-eq-mentions" aria-expanded={mentionsOpen} aria-controls={mentionsId}
+            aria-label={`식 (${eq.number})을 본문에서 언급한 곳`}
+            className="rounded-sl-control px-1 py-1 text-sl-label text-sl-body hover:bg-sl-subtle focus-visible:outline-2"
+            onClick={() => setMentionsOpen(open => !open)}>
+            <span aria-hidden="true">{mentionsOpen ? '▾' : '▸'} </span>본문에서 언급한 곳
+          </button>
+          <div id={mentionsId} hidden={!mentionsOpen}>
+            {mentionsOpen && <EquationMentionList equationId={eq.id} structure={structure} />}
+          </div>
+        </div>
+      )}
     </li>
   );
 });

@@ -29,6 +29,8 @@ import { CAPTURE_ERROR_TEXT, CAPTURE_SMALL_PX, CaptureError, captureArea, captur
 import { normRectToCss, scaledToNormRect } from './coords';
 import { COLOR_VALUES, HIGHLIGHT_COLORS, readLastColor, toViewerHighlight, useHighlightMutations, useHighlights, writeLastColor, type ViewerHighlight } from './highlights';
 import { createNavigator } from './jump';
+import { usePdfLinkLookup } from './ReferenceLinksContext';
+import { PdfLinkPreview } from './PdfLinkPreview';
 import { finishTextSearchJump, jumpToTextSearchHit, pendingTextSearchHit } from './searchJump';
 import { handleLinkClick, openExternal } from './links';
 import { cardPreviewEnabled, FloatingCardHost, type FloatingCardRequest } from './FloatingCard';
@@ -126,6 +128,7 @@ export function matchTextLayerLang(viewerEl: Element | null | undefined) {
 
 /** pdf.js PDFViewer as used by the reader (positions + its event bus). */
 type ReaderPdfViewer = PositionViewerLike & {
+  linkService: { goToDestination(name: string): Promise<void> };
   currentScaleValue: string;
   currentPageNumber: number;
   scrollPageIntoView(o: { pageNumber: number }): void;
@@ -181,6 +184,7 @@ function ReaderViewer({ paperId, pdfDocument, initialPosition }: { paperId: stri
   const dtos = useMemo(() => highlightsQ.data?.highlights ?? [], [highlightsQ.data]);
   const viewerHighlights = useMemo(() => dtos.map(toViewerHighlight), [dtos]);
   const structureQ = useStructure(paperId);
+  const lookupReference = usePdfLinkLookup(pdfDocument, structureQ.data);
   const structureRef = useRef<StructureResponse | undefined>(undefined);
   structureRef.current = structureQ.data;
 
@@ -393,20 +397,27 @@ function ReaderViewer({ paperId, pdfDocument, initialPosition }: { paperId: stri
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
-    const onClick = (e: MouseEvent) =>
-      handleLinkClick(e, {
+    let lastClick = 0;
+    const onClick = (e: MouseEvent) => {
+      const sequence = ++lastClick;
+      void handleLinkClick(e, {
         references: () => structureRef.current?.references ?? [],
+        lookup: lookupReference,
+        isCurrent: () => sequence === lastClick,
+        followDestination: name => { void getViewer()?.linkService.goToDestination(name).catch(() => {}); },
         focusReference: (referenceOrdinal) => useReaderStore.getState().focusPanel({ tab: 'references', referenceOrdinal }),
         beforeInternalJump: beforeJump,
         confirmExternal: (url, host) => setExternal({ url, host }),
       });
+    };
     frame.addEventListener('click', onClick, true);
     frame.addEventListener('auxclick', onClick, true); // middle click: same confirmation (links.ts)
     return () => {
+      lastClick++;
       frame.removeEventListener('click', onClick, true);
       frame.removeEventListener('auxclick', onClick, true);
     };
-  }, [beforeJump]);
+  }, [beforeJump, getViewer, lookupReference]);
 
   const onSelection = useCallback(
     (sel: PdfSelection) => {
@@ -689,6 +700,7 @@ function ReaderViewer({ paperId, pdfDocument, initialPosition }: { paperId: stri
         >
           {highlightContainer}
         </PdfHighlighter>
+        <PdfLinkPreview frame={frameEl} pdfDocument={pdfDocument} lookup={lookupReference} />
         <FloatingCardHost request={cardReq} frame={frameEl} eventBus={viewer?.eventBus ?? null} onClose={() => setCardReq(null)} />
         {barSlot ? createPortal(barControls, barSlot) : <div data-reader-chrome className="absolute top-2 right-3 z-10 flex items-center gap-0.5 rounded-sl-control bg-sl-raised px-1 py-0.5 shadow-sl-card">{barControls}</div>}
         {questions.dialog}

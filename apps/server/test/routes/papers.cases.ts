@@ -216,6 +216,7 @@ export const cases: RouteCase[] = [
       const res = r.json as StructureResponse;
       expect(res.sections.map((x) => x.number)).toEqual(['I', 'II', 'II-A', 'II-B']);
       expect(res.equations.map((x) => x.number)).toEqual(['1', '2', '3', '4', null, 'A.1', 'A.1']);
+      expect(res.equations[0]).toMatchObject({ contextBefore: 'and gravity is 9.81 m/s^2.', contextAfter: 'Each scan is deskewed with a constant velocity model before matching [1].' });
       expect(res.references.map((x) => x.inLibraryPaperId)).toEqual([null, SEED_LINKS_PAPER_ID, null]);
     },
   },

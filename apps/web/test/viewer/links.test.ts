@@ -2,6 +2,7 @@
 // external confirm with the host + noopener, other schemes ignored, and glyphs read only inside the link rect.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ReferenceDto } from '@study-paper/shared/contracts/api';
+import type { ReferenceTarget } from '../../src/viewer/referenceIndex';
 import { citationNumber, classifyLink, handleLinkClick, isCitationDestination, isInternalLink, namedDestination, openExternal, referenceForNumber, textInRect, type LinkHandlerContext } from '../../src/viewer/links';
 
 const ref = (ordinal: number, label: string | null): ReferenceDto => ({
@@ -125,7 +126,7 @@ describe('classifyLink (external)', () => {
  * data-internal-link); glyph boxes 10 px wide starting at x = 0.
  */
 function linkPage(line: string, link: { href: string; internal: boolean; left: number; right: number }) {
-  document.body.innerHTML = `<div class="page" data-page-number="1"><div class="textLayer"><span id="line">${line}</span></div><div class="annotationLayer"><section class="linkAnnotation"${link.internal ? ' data-internal-link=""' : ''}><a id="a" href="${link.href}"></a></section></div></div>`;
+  document.body.innerHTML = `<div class="page" data-page-number="1"><div class="textLayer"><span id="line">${line}</span></div><div class="annotationLayer"><section data-annotation-id="7R" class="linkAnnotation"${link.internal ? ' data-internal-link=""' : ''}><a id="a" href="${link.href}"></a></section></div></div>`;
   const span = document.getElementById('line')!;
   span.getBoundingClientRect = () => ({ left: 0, right: line.length * 10, top: 100, bottom: 112, width: line.length * 10, height: 12, x: 0, y: 100, toJSON() {} }) as DOMRect;
   vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(function (this: Range) {
@@ -137,7 +138,9 @@ function linkPage(line: string, link: { href: string; internal: boolean; left: n
   return document.getElementById('a') as HTMLAnchorElement;
 }
 const ctx = (references: readonly ReferenceDto[] = REFS) => {
-  const c = { references: () => references, focusReference: vi.fn(), beforeInternalJump: vi.fn(), confirmExternal: vi.fn() } satisfies LinkHandlerContext;
+  const c = { references: () => references, focusReference: vi.fn(), beforeInternalJump: vi.fn(), confirmExternal: vi.fn(),
+    lookup: vi.fn<LinkHandlerContext['lookup']>().mockResolvedValue({ kind: 'reference', reference: REFS[11]! }),
+    isCurrent: vi.fn(() => true), followDestination: vi.fn() } satisfies LinkHandlerContext;
   return c;
 };
 const click = (a: Element) => {
@@ -153,14 +156,37 @@ describe('textInRect / handleLinkClick', () => {
     expect(textInRect(document.querySelector('.textLayer')!, { left: 228, right: 272, top: 98, bottom: 114 })).toBe('[12]');
     expect(textInRect(document.querySelector('.textLayer')!, { left: 228, right: 272, top: 98, bottom: 114 }, 5)).toBe(''); // over budget → unknown
   });
-  it('[12] link with one reference → focus the references panel, no pdf.js move', () => {
+  it('[12] link confirmed by its destination → focus the references panel, no pdf.js move', async () => {
     const a = linkPage(LINE, { href: '#cite.ref12', internal: true, left: 228, right: 272 });
     const c = ctx();
     const e = click(a);
-    handleLinkClick(e, c);
+    await handleLinkClick(e, c);
+    expect(c.lookup).toHaveBeenCalledWith(1, '7R');
     expect(c.focusReference).toHaveBeenCalledWith(12);
     expect(e.defaultPrevented).toBe(true);
     expect(c.beforeInternalJump).not.toHaveBeenCalled();
+  });
+  it.each([null, { kind: 'reference', reference: REFS[0]! }] satisfies (ReferenceTarget | null)[])('an unresolved or different target keeps the native named jump', async target => {
+    const a = linkPage(LINE, { href: '#cite.ref12', internal: true, left: 228, right: 272 });
+    const c = ctx();
+    c.lookup.mockResolvedValue(target);
+    await handleLinkClick(click(a), c);
+    expect(c.focusReference).not.toHaveBeenCalled();
+    expect(c.beforeInternalJump).toHaveBeenCalledOnce();
+    expect(c.followDestination).toHaveBeenCalledExactlyOnceWith('cite.ref12');
+  });
+  it('a newer click or an unmounted page invalidates a pending lookup, including its fallback jump', async () => {
+    const a = linkPage(LINE, { href: '#cite.ref12', internal: true, left: 228, right: 272 });
+    const c = ctx();
+    let finish!: (target: ReferenceTarget | null) => void;
+    c.lookup.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const pending = handleLinkClick(click(a), c);
+    c.isCurrent.mockReturnValue(false);
+    finish(null);
+    await pending;
+    expect(c.focusReference).not.toHaveBeenCalled();
+    expect(c.beforeInternalJump).not.toHaveBeenCalled();
+    expect(c.followDestination).not.toHaveBeenCalled();
   });
   it('a link rect that also covers the "." → not one number → default move with a stack push', () => {
     const a = linkPage(LINE, { href: '#cite.ref12', internal: true, left: 228, right: 282 });

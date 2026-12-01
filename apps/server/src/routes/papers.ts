@@ -184,7 +184,7 @@ function readStructure(deps: AppDeps, paper: PaperRow): StructureResponse {
   return {
     structureSource: paper.structureSource,
     sections: secs.map((s) => ({ id: s.id, parentId: s.parentId, htmlId: s.htmlId, number: s.number, title: s.title, level: s.level, ordinal: s.ordinal, pdfPage: s.pdfPage, pdfOffset: s.pdfOffset, pdfRect: rectOf(s.pdfRectJson) })),
-    equations: eqs.map((e) => ({ id: e.id, sectionId: e.sectionId, htmlId: e.htmlId, number: e.number, ordinal: e.ordinal, latexRaw: e.latexRaw, latex: e.latex.slice(0, 4000), katexOk: e.katexOk, pdfPage: e.pdfPage, pdfOffset: e.pdfOffset, pdfRect: rectOf(e.pdfRectJson) })),
+    equations: eqs.map((e) => ({ id: e.id, sectionId: e.sectionId, htmlId: e.htmlId, number: e.number, ordinal: e.ordinal, latexRaw: e.latexRaw, latex: e.latex.slice(0, 4000), katexOk: e.katexOk, contextBefore: e.contextBefore, contextAfter: e.contextAfter, pdfPage: e.pdfPage, pdfOffset: e.pdfOffset, pdfRect: rectOf(e.pdfRectJson) })),
     figures: figs.map((f) => ({ id: f.id, sectionId: f.sectionId, htmlId: f.htmlId, kind: f.kind, number: f.number, caption: f.caption, pdfPage: f.pdfPage })),
     references: refs.map((r) => ({
       id: r.id,

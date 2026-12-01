@@ -295,6 +295,9 @@ export const EquationDto = z.object({
   katexOk: z.boolean(),
   pdfPage: PageNumberSchema.nullable(),
   pdfOffset: z.number().int().nullable(),
+  /** Nearby paragraphs from the paper when its HTML has them; older responses may omit them. */
+  contextBefore: NullableString.optional(),
+  contextAfter: NullableString.optional(),
   /** Display rect of the anchored equation tag (display only). */
   pdfRect: NormRectSchema.nullable(),
 });
