@@ -2,11 +2,12 @@
 // Modified for study_paper (M2, BRIEF_C C1): utils.resetAreaSelection() clears a finished area selection (the drawn
 // rectangle) without making a ghost highlight; the area selection's content has no screenshot image.
 // Modified for study_paper (M1): the scale handler reads the latest `pdfScaleValue` from a ref (the ResizeObserver / pagesinit listeners were registered with a stale closure, so a resize after a zoom change reverted the zoom), and a changed `pdfScaleValue` is applied to the viewer immediately.
+// Sunlight: one viewer lifetime per PDF, including PDF.js listeners and independent page highlight roots.
 import "pdfjs-dist/web/pdf_viewer.css";
 import "../style/PdfHighlighter.css";
 import "../style/pdf_viewer.css";
 import debounce from "lodash.debounce";
-import React, { useLayoutEffect, useRef, useState, } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState, } from "react";
 import { createRoot } from "react-dom/client";
 import { PdfHighlighterContext, } from "../contexts/PdfHighlighterContext";
 import { scaledToViewport, viewportPositionToScaled } from "../lib/coordinates";
@@ -28,7 +29,13 @@ const findOrCreateHighlightLayer = (textLayer) => {
     return findOrCreateContainerLayer(textLayer, "PdfHighlighter__highlight-layer");
 };
 const disableTextSelection = (viewer, flag) => {
-    viewer.viewer?.classList.toggle("PdfHighlighter--disable-selection", flag);
+    viewer?.viewer?.classList.toggle("PdfHighlighter--disable-selection", flag);
+};
+// A parent layout cleanup may run during React's commit. Unmount the captured independent
+// root just after that commit; PDF.js owns its container and may already have detached it.
+const releaseHighlight = ({ container, reactRoot }) => {
+    container.remove();
+    queueMicrotask(() => reactRoot.unmount());
 };
 /**
  * This is a large-scale PDF viewer component designed to facilitate
@@ -43,7 +50,8 @@ const disableTextSelection = (viewer, flag) => {
 export const PdfHighlighter = ({ highlights, onScrollAway, pdfScaleValue = DEFAULT_SCALE_VALUE, onSelection: onSelectionFinished, onCreateGhostHighlight, onRemoveGhostHighlight, selectionTip, enableAreaSelection, mouseSelectionStyle, pdfDocument, children, textSelectionColor = DEFAULT_TEXT_SELECTION_COLOR, utilsRef, style, }) => {
     // State
     const [tip, setTip] = useState(null);
-    const [isViewerReady, setIsViewerReady] = useState(false);
+    const [readyViewer, setReadyViewer] = useState(null);
+    const isViewerReady = readyViewer?.pdfDocument === pdfDocument;
     // Refs
     const containerNodeRef = useRef(null);
     const highlightBindingsRef = useRef({});
@@ -55,58 +63,73 @@ export const PdfHighlighter = ({ highlights, onScrollAway, pdfScaleValue = DEFAU
     // study_paper: reset of the last finished area selection (MouseSelection's reset).
     const resetAreaSelectionRef = useRef(null);
     const updateTipPositionRef = useRef(() => { });
-    const eventBusRef = useRef(new EventBus());
-    const linkServiceRef = useRef(new PDFLinkService({
-        eventBus: eventBusRef.current,
-        externalLinkTarget: 2,
-    }));
-    const resizeObserverRef = useRef(null);
+    const eventBus = useMemo(() => new EventBus(), [pdfDocument]);
+    const stopScrollListener = useRef(null);
     const viewerRef = useRef(null);
     // study_paper: latest scale value for listeners registered in earlier renders.
     const pdfScaleValueRef = useRef(pdfScaleValue);
     pdfScaleValueRef.current = pdfScaleValue;
     // Initialise PDF Viewer
     useLayoutEffect(() => {
-        if (!containerNodeRef.current)
+        const container = containerNodeRef.current;
+        if (!container)
             return;
+        setTip(null);
+        const lifetime = new AbortController();
+        let viewer;
         const debouncedDocumentInit = debounce(() => {
-            viewerRef.current =
-                viewerRef.current ||
-                    new PDFViewer({
-                        container: containerNodeRef.current,
-                        eventBus: eventBusRef.current,
-                        textLayerMode: 2,
-                        removePageBorders: true,
-                        linkService: linkServiceRef.current,
-                    });
-            viewerRef.current.setDocument(pdfDocument);
-            linkServiceRef.current.setDocument(pdfDocument);
-            linkServiceRef.current.setViewer(viewerRef.current);
-            setIsViewerReady(true);
+            const linkService = new PDFLinkService({ eventBus, externalLinkTarget: 2 });
+            viewer = new PDFViewer({
+                container, eventBus, linkService, abortSignal: lifetime.signal,
+                textLayerMode: 2, removePageBorders: true,
+            });
+            viewerRef.current = viewer;
+            linkService.setViewer(viewer);
+            linkService.setDocument(pdfDocument);
+            viewer.setDocument(pdfDocument);
+            setReadyViewer(viewer);
         }, 100);
         debouncedDocumentInit();
         return () => {
             debouncedDocumentInit.cancel();
+            stopScrollListener.current?.();
+            stopScrollListener.current = null;
+            viewerRef.current = null;
+            for (const binding of Object.values(highlightBindingsRef.current))
+                releaseHighlight(binding);
+            highlightBindingsRef.current = {};
+            selectionRef.current = null;
+            ghostHighlightRef.current = null;
+            scrolledToHighlightIdRef.current = null;
+            resetAreaSelectionRef.current = null;
+            isAreaSelectionInProgressRef.current = isEditInProgressRef.current = false;
+            if (viewer) {
+                viewer.setDocument(null);
+                viewer.linkService.setDocument(null);
+                viewer.linkService.setViewer(null);
+                void viewer.l10n.destroy();
+            }
+            lifetime.abort();
         };
-    }, [document]);
+    }, [pdfDocument, eventBus]);
     // Initialise viewer event listeners
     useLayoutEffect(() => {
         if (!containerNodeRef.current)
             return;
-        resizeObserverRef.current = new ResizeObserver(handleScaleValue);
-        resizeObserverRef.current.observe(containerNodeRef.current);
+        const observer = new ResizeObserver(handleScaleValue);
+        observer.observe(containerNodeRef.current);
         const doc = containerNodeRef.current.ownerDocument;
-        eventBusRef.current.on("textlayerrendered", renderHighlightLayers);
-        eventBusRef.current.on("pagesinit", handleScaleValue);
+        eventBus.on("textlayerrendered", renderHighlightLayers);
+        eventBus.on("pagesinit", handleScaleValue);
         doc.addEventListener("keydown", handleKeyDown);
         renderHighlightLayers();
         return () => {
-            eventBusRef.current.off("pagesinit", handleScaleValue);
-            eventBusRef.current.off("textlayerrendered", renderHighlightLayers);
+            eventBus.off("pagesinit", handleScaleValue);
+            eventBus.off("textlayerrendered", renderHighlightLayers);
             doc.removeEventListener("keydown", handleKeyDown);
-            resizeObserverRef.current?.disconnect();
+            observer.disconnect();
         };
-    }, [selectionTip, highlights, onSelectionFinished]);
+    }, [eventBus, selectionTip, highlights, onSelectionFinished]);
     // Event listeners
     const handleScroll = () => {
         onScrollAway && onScrollAway();
@@ -196,26 +219,28 @@ export const PdfHighlighter = ({ highlights, onScrollAway, pdfScaleValue = DEFAU
                 ]), pageNumber: pageNumber, scrolledToHighlightId: scrolledToHighlightIdRef.current, viewer: viewerRef.current, highlightBindings: highlightBindings, children: children })));
     };
     const renderHighlightLayers = () => {
-        if (!viewerRef.current)
+        if (viewerRef.current?.pdfDocument !== pdfDocument)
             return;
         for (let pageNumber = 1; pageNumber <= pdfDocument.numPages; pageNumber++) {
             const highlightBindings = highlightBindingsRef.current[pageNumber];
-            // Need to check if container is still attached to the DOM as PDF.js can unload pages.
-            if (highlightBindings?.container?.isConnected) {
+            const textLayer = viewerRef.current.getPageView(pageNumber - 1)?.textLayer?.div;
+            if (highlightBindings?.container.isConnected && highlightBindings.textLayer === textLayer) {
                 renderHighlightLayer(highlightBindings, pageNumber);
             }
             else {
-                const { textLayer } = viewerRef.current.getPageView(pageNumber - 1) || {};
-                if (!textLayer)
+                if (highlightBindings) {
+                    delete highlightBindingsRef.current[pageNumber];
+                    releaseHighlight(highlightBindings);
+                }
+                if (!textLayer?.isConnected)
                     continue; // Viewer hasn't rendered page yet
-                // textLayer.div for version >=3.0 and textLayer.textLayerDiv otherwise.
-                const highlightLayer = findOrCreateHighlightLayer(textLayer.div);
+                const highlightLayer = findOrCreateHighlightLayer(textLayer);
                 if (highlightLayer) {
                     const reactRoot = createRoot(highlightLayer);
                     highlightBindingsRef.current[pageNumber] = {
                         reactRoot,
                         container: highlightLayer,
-                        textLayer: textLayer.div, // textLayer.div for version >=3.0 and textLayer.textLayerDiv otherwise.
+                        textLayer,
                     };
                     renderHighlightLayer(highlightBindingsRef.current[pageNumber], pageNumber);
                 }
@@ -255,12 +280,15 @@ export const PdfHighlighter = ({ highlights, onScrollAway, pdfScaleValue = DEFAU
         selection.removeAllRanges();
     };
     const scrollToHighlight = (highlight) => {
+        const viewer = viewerRef.current;
+        if (viewer?.pdfDocument !== pdfDocument)
+            return;
         const { boundingRect, usePdfCoordinates } = highlight.position;
         const pageNumber = boundingRect.pageNumber;
         // Remove scroll listener in case user auto-scrolls in succession.
-        viewerRef.current.container.removeEventListener("scroll", handleScroll);
-        const pageViewport = viewerRef.current.getPageView(pageNumber - 1).viewport;
-        viewerRef.current.scrollPageIntoView({
+        stopScrollListener.current?.();
+        const pageViewport = viewer.getPageView(pageNumber - 1).viewport;
+        viewer.scrollPageIntoView({
             pageNumber,
             destArray: [
                 null, // null since we pass pageNumber already as an arg
@@ -274,11 +302,13 @@ export const PdfHighlighter = ({ highlights, onScrollAway, pdfScaleValue = DEFAU
         scrolledToHighlightIdRef.current = highlight.id;
         renderHighlightLayers();
         // wait for scrolling to finish
-        setTimeout(() => {
-            viewerRef.current.container.addEventListener("scroll", handleScroll, {
-                once: true,
-            });
+        const timer = setTimeout(() => {
+            viewer.container.addEventListener("scroll", handleScroll, { once: true });
         }, 100);
+        stopScrollListener.current = () => {
+            clearTimeout(timer);
+            viewer.container.removeEventListener("scroll", handleScroll);
+        };
     };
     const pdfHighlighterUtils = {
         isEditingOrHighlighting,

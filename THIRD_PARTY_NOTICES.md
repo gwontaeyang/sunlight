@@ -25,7 +25,8 @@ Code copied into this repository (installed npm dependencies are covered by `npm
     instead of an un-awaited dynamic import. M1: the scale handler reads the latest `pdfScaleValue` from a ref
     (listeners registered in an earlier render reverted a zoom change on the next resize), and a changed
     `pdfScaleValue` is applied to the viewer immediately. M2: `utils.resetAreaSelection()` clears a finished area
-    selection without a ghost highlight.
+    selection without a ghost highlight. Sunlight detaches each closed document from the viewer and link
+    service, aborts viewer listeners and unmounts the highlight roots of evicted pages and closed readers.
   - `components/MouseSelection.js` (M2): the page offset comes from `getBoundingClientRect` of the page and the
     container instead of `offsetTop`/`offsetLeft`; no screenshot of the page canvas is taken (`image` is
     undefined). M2 fix round 1: the drag state lives in refs, the listeners are registered once, and the end point

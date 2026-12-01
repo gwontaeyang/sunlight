@@ -90,6 +90,35 @@ async function openSeed(page: Page, base = '') {
   await page.waitForSelector('.page[data-page-number="1"] .textLayer .endOfContent', { state: 'attached', timeout: 30_000 });
 }
 
+test('closing each reader removes its PDF.js document copy listener', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.goto('/');
+  const library = page.getByTestId('paper-list');
+  await expect(library).toBeVisible();
+  // Inspect real registrations on the same browser document across client-side route changes.
+  const session = await page.context().newCDPSession(page);
+  try {
+    const { result } = await session.send('Runtime.evaluate', { expression: 'document' });
+    const copyListeners = async () => {
+      const { listeners } = await session.send('DOMDebugger.getEventListeners', { objectId: result.objectId! });
+      return listeners.filter(listener => listener.type === 'copy').length;
+    };
+    const baseline = await copyListeners();
+    for (const title of [SEED_TITLE, SEED_M2_TITLE, SEED_TITLE]) {
+      await library.getByRole('link', { name: title, exact: true }).click();
+      await expect(page.getByTestId('paper-title')).toHaveText(title);
+      await expect.poll(copyListeners).toBe(baseline + 1);
+      await page.getByRole('link', { name: '← Library' }).click();
+      await expect(library).toBeVisible();
+      await expect.poll(copyListeners).toBe(baseline);
+    }
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await session.detach();
+  }
+});
+
 /** Mouse drag from a fraction of one element's width to a fraction of another's (vertical middle). */
 async function drag(page: Page, from: Locator, fromFrac: number, to: Locator, toFrac: number) {
   const a = (await from.boundingBox())!;
