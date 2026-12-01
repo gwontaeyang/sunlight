@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import { IngestError } from '../../src/ingest/errors';
-import { extractPageTexts, MAX_PDF_PAGES } from '../../src/ingest/pdfText';
+import { extractPageTexts, extractUploadedPdf, MAX_PDF_PAGES, type ExtractOptions } from '../../src/ingest/pdfText';
 import { SYNTHETIC_PDF } from './helpers';
 
 const codeOf = (p: Promise<unknown>) => p.then(() => 'ok', (e: unknown) => (e instanceof IngestError ? e.code : `other:${(e as Error).message}`));
@@ -18,6 +18,25 @@ describe('extractPageTexts limits', () => {
     expect(r.pageCount).toBe(2);
     expect(r.pages.map((p) => p.page)).toEqual([1, 2]);
     expect(r.pages[0]!.text).toContain('fixed threshold of 0.5 m');
+  });
+
+  it.each(['arXiv', 'upload'])('%s checks page and cumulative document budgets, including newlines', async (source) => {
+    const bytes = new Uint8Array(SYNTHETIC_PDF);
+    const extract = (textLimits: ExtractOptions['textLimits']) => source === 'arXiv'
+      ? extractPageTexts(bytes, { textLimits })
+      : extractUploadedPdf(bytes, 'test.pdf', { textLimits });
+    const { pages } = await extractPageTexts(bytes);
+    expect(pages[0]!.text).toContain('\n');
+    const limits = {
+      pageItems: Math.max(...pages.map(p => p.items.length)),
+      pageChars: Math.max(...pages.map(p => p.text.length)),
+      documentItems: pages.reduce((sum, p) => sum + p.items.length, 0),
+      documentChars: pages.reduce((sum, p) => sum + p.text.length, 0),
+    };
+    expect((await extract(limits)).pages).toEqual(pages);
+    for (const key of ['pageItems', 'pageChars', 'documentItems', 'documentChars'] as const) {
+      await expect(extract({ ...limits, [key]: limits[key] - 1 }), key).rejects.toMatchObject({ code: 'too_large' });
+    }
   });
 
   it(`refuses more than ${MAX_PDF_PAGES} pages before reading any page`, async () => {

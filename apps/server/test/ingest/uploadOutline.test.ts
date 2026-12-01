@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PDFDocument, PDFName, PDFString, StandardFonts } from 'pdf-lib';
+import { buildPageText, TEXT_CONTENT_OPTIONS } from '@study-paper/shared/anchor/pageText';
 import { NormRectSchema } from '@study-paper/shared/contracts/domain';
 import { buildPdfFromPages } from '../../../../scripts/lib/syntheticPdf';
 import { extractPageTexts, extractUploadedPdf } from '../../src/ingest/pdfText';
@@ -68,11 +69,23 @@ describe('local PDF structure', () => {
       for (let col = 0; col < 4; col++) page.drawText('entry-' + row + '-' + col, { font, size: 1, x: 50 + col * 125, y: 720 - row });
     }
     const bytes = await doc.save();
+    await expect(extractPageTexts(bytes, { textLimits: { pageItems: 150 } })).rejects.toMatchObject({ code: 'too_large' });
     const upload = await extractUploadedPdf(bytes, 'table.pdf');
-    const baseline = await extractPageTexts(bytes);
     expect(upload.pages[0]!.items.length).toBeGreaterThan(1500);
     expect(upload.pages[0]!.text).toContain('entry-599-3');
-    expect(upload.pages).toEqual(baseline.pages);
+    // Compare with PDF.js' full-page reader independently of both streamed ingestion paths.
+    const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const task = getDocument({ data: bytes.slice(), verbosity: 0 });
+    try {
+      const document = await task.promise;
+      const readerPage = await document.getPage(1);
+      const content = await readerPage.getTextContent(TEXT_CONTENT_OPTIONS);
+      const expected = buildPageText(1, content.items, readerPage.getViewport({ scale: 1 }));
+      expect(upload.pages[0]).toEqual(expected);
+      expect((await extractPageTexts(bytes)).pages[0]).toEqual(expected);
+    } finally {
+      await task.destroy();
+    }
   });
 
   it('keeps scanned pages readable, takes the missing title from the filename, and enforces the page limit', async () => {

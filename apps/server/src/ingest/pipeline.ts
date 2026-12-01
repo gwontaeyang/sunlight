@@ -87,7 +87,7 @@ export interface IngestOptions {
   /** SP_ARXIV_OFFLINE_DIR; ignored when config.env === 'prod'. Defaults to process.env. */
   offlineDir?: string | null;
   /** Text extraction limits (tests). */
-  text?: Pick<ExtractOptions, 'maxPages' | 'timeoutMs' | 'now'>;
+  text?: Omit<ExtractOptions, 'signal'>;
   now?: () => number;
   /** Called between steps (tests: inject failures / pauses). Throwing fails the step. */
   beforeStep?: (step: IngestStep, jobId: string, signal: AbortSignal) => void | Promise<void>;

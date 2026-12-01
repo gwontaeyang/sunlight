@@ -18,6 +18,7 @@ export const PDFJS_VERSION: string = (require('pdfjs-dist/package.json') as { ve
 
 export const MAX_PDF_PAGES: number = LIMITS.maxPdfPages;
 export const TEXT_TIMEOUT_MS = 120_000;
+const TEXT_LIMITS = { pageItems: 50_000, pageChars: 800_000, documentItems: 250_000, documentChars: 4_000_000 };
 
 type PdfjsModule = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
 let pdfjsPromise: Promise<PdfjsModule> | null = null;
@@ -33,6 +34,8 @@ export interface ExtractedPdf {
 
 export interface ExtractOptions {
   maxPages?: number;
+  /** Decoded text limits for tests. Characters are UTF-16 units, including inserted newlines. */
+  textLimits?: Partial<typeof TEXT_LIMITS>;
   timeoutMs?: number;
   signal?: AbortSignal;
   /** Clock for the between-page deadline check (tests). */
@@ -46,35 +49,41 @@ export interface ExtractedUpload extends ExtractedPdf {
 }
 
 type Guard = <T>(p: Promise<T>) => Promise<T>;
-const UPLOAD_LIMITS = { pageItems: 50_000, items: 250_000, chars: 4_000_000 } as const;
+interface TextBudget { limits: typeof TEXT_LIMITS; items: number; chars: number }
 
-/** Enforce decoded text limits *while* reading PDF.js chunks rather than after collecting a compressed page. */
-async function uploadText(page: PDFPageProxy, guard: Guard, budget: { items: number; chars: number },
-    viewport: ReturnType<PDFPageProxy['getViewport']>): Promise<{ content: TextContent; text: PageText }> {
+/** Check decoded sizes before indexing each chunk. Only uploads retain raw items for layout analysis. */
+async function readPageText(page: PDFPageProxy, guard: Guard, budget: TextBudget,
+    viewport: ReturnType<PDFPageProxy['getViewport']>, layoutContent: TextContent | null): Promise<PageText> {
   const reader = page.streamTextContent(TEXT_CONTENT_OPTIONS).getReader();
-  const content: TextContent = { items: [], styles: Object.create(null), lang: null };
   const text: PageText = { page: page.pageNumber, text: '', items: [] };
+  let pageItems = 0;
   try {
     for (;;) {
       const { value, done } = await guard(reader.read());
-      if (done) return { content, text };
+      if (done) return text;
       const chunk = value as TextContent;
+      pageItems += chunk.items.length;
       budget.items += chunk.items.length;
-      if (budget.items > UPLOAD_LIMITS.items || content.items.length + chunk.items.length > UPLOAD_LIMITS.pageItems)
+      if (pageItems > budget.limits.pageItems || budget.items > budget.limits.documentItems)
         throw new IngestError('too_large', 'PDF text item limit exceeded');
+      let chunkChars = 0;
       for (const item of chunk.items) {
-        if ('str' in item) budget.chars += item.str.length + (item.hasEOL ? 1 : 0);
-        if (budget.chars > UPLOAD_LIMITS.chars) throw new IngestError('too_large', 'PDF text length limit exceeded');
-        content.items.push(item);
+        if ('str' in item) chunkChars += item.str.length + (item.hasEOL ? 1 : 0);
       }
-      // PDF.js emits bounded chunks while streaming. Keep the browser's exact raw text/offsets when joining them.
+      budget.chars += chunkChars;
+      if (text.text.length + chunkChars > budget.limits.pageChars || budget.chars > budget.limits.documentChars)
+        throw new IngestError('too_large', 'PDF text length limit exceeded');
+      if (layoutContent) {
+        for (const item of chunk.items) layoutContent.items.push(item);
+        Object.assign(layoutContent.styles, chunk.styles);
+      }
+      // Chunk-local offsets start at zero. Shift them by the preceding text's UTF-16 length.
       const part = buildPageText(page.pageNumber, chunk.items, viewport);
       for (const item of part.items) {
         item.start += text.text.length;
         text.items.push(item);
       }
       text.text += part.text;
-      Object.assign(content.styles, chunk.styles);
     }
   } catch (error) {
     void reader.cancel(error).catch(() => {});
@@ -134,20 +143,16 @@ async function extractPdf(data: Uint8Array, opts: ExtractOptions, filename?: str
     if (doc.numPages > maxPages) throw new IngestError('too_large', `PDF has ${doc.numPages} pages (limit ${maxPages})`);
     const pages: PageText[] = [];
     const layout = filename !== undefined ? new UploadLayout() : null;
-    const budget = { items: 0, chars: 0 };
+    const budget = { items: 0, chars: 0, limits: { ...TEXT_LIMITS, ...opts.textLimits } };
     for (let n = 1; n <= doc.numPages; n++) {
       checkClock();
       const page = await guard(doc.getPage(n));
-      const viewport = page.getViewport({ scale: 1 });
       try {
-        if (layout) {
-          const { text, content } = await uploadText(page, guard, budget, viewport);
-          pages.push(text);
-          await layout.add(text, content, viewport, checkClock);
-        } else {
-          const content = await guard(page.getTextContent(TEXT_CONTENT_OPTIONS));
-          pages.push(buildPageText(n, content.items, viewport));
-        }
+        const viewport = page.getViewport({ scale: 1 });
+        const content = layout ? { items: [], styles: Object.create(null), lang: null } : null;
+        const text = await readPageText(page, guard, budget, viewport, content);
+        pages.push(text);
+        if (layout && content) await layout.add(text, content, viewport, checkClock);
       } finally { page.cleanup(); }
     }
     checkClock();
