@@ -73,11 +73,19 @@ export class ApiProvider {
           },
         };
         const beforeSend = () => markSent(this.sqlite, callId);
+        let response: Response;
         if (this.testTransport) {
           beforeSend();
-          return this.testTransport(endpoint, options);
+          response = await this.testTransport(endpoint, options);
+        } else {
+          response = await guardedFetch(endpoint, options, beforeSend);
         }
-        return guardedFetch(endpoint, options, beforeSend);
+        if (kind === 'message' && (response.status === 401 || response.status === 403)) {
+          // HTTP rejected the message before inference. Keep the dispatch on record at
+          // zero cost. A transport failure or an error inside a 200 stream proves no such thing.
+          settle(this.sqlite, callId, model, null, true);
+        }
+        return response;
       },
     });
   }

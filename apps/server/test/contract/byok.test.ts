@@ -149,24 +149,66 @@ describe('c2 SDK requests and billing', () => {
     expect(JSON.stringify(events)).not.toContain(f.key);
   });
   it.each([
-    [401, 'api_auth'],
-    [403, 'api_auth'],
-    [429, 'rate_limited'],
-    [500, 'api_error'],
-  ] as const)('redacts HTTP %i, never retries and retains an uncertain reservation', async (status, code) => {
+    [401, 'api_auth', 'settled'],
+    [403, 'api_auth', 'settled'],
+    [429, 'rate_limited', 'partial'],
+    [500, 'api_error', 'partial'],
+  ] as const)('redacts HTTP %i and settles only a definitive pre-inference rejection', async (status, code, billingStatus) => {
     let calls = 0;
     let privateText = '';
     const f = await fixture(async () => {
       calls++;
+      if (calls > 1) return response();
       return Response.json({ type: 'error', error: { type: 'api_error', message: privateText } }, { status });
     });
     privateText = f.key;
-    writeSettings(f.sqlite, { 'llm.monthlyLimitMicroUsd': 20_000_000 });
+    const max = worstCharge(API_MODELS.opus);
+    writeSettings(f.sqlite, { 'llm.monthlyLimitMicroUsd': max });
     const events = await collect(f.adapter.run(request('failed')));
     expect(calls).toBe(1);
     expect(events.at(-1)).toMatchObject({ type: 'error', code });
     expect(JSON.stringify(events)).not.toContain(f.key);
-    expect(monthUsage(f.sqlite).heldMicroUsd).toBe(worstCharge(API_MODELS.opus));
+    const held = billingStatus === 'settled' ? 0 : max;
+    expect(f.sqlite.prepare('SELECT status,spent,held FROM api_charges WHERE callId=?').get('failed')).toEqual({
+      status: billingStatus, spent: 0, held,
+    });
+    expect(monthUsage(f.sqlite)).toMatchObject({ heldMicroUsd: held, spentMicroUsd: 0, apiCalls: 1 });
+    const { generation } = f.secrets.change(sentinel());
+    const retry = await collect(f.api.adapter(generation, API_MODELS.opus).run(request('new-key')));
+    if (billingStatus === 'settled') {
+      expect(retry.at(-1)).toMatchObject({ type: 'result', text: 'Answer' });
+      expect(calls).toBe(2);
+    } else {
+      expect(retry.at(-1)).toMatchObject({ type: 'error', code: 'budget_exhausted' });
+      expect(calls).toBe(1);
+    }
+  });
+  it.each([false, true])('retains the hold for an auth error inside an accepted stream (usage received: %s)', async sawUsage => {
+    const f = await fixture(async () => {
+      const prefix = sawUsage ? (await response().text()).split('event: content_block_start')[0] : '';
+      const error = { type: 'error', error: { type: 'permission_error', message: 'HTTP 403' } };
+      return new Response(prefix + 'event: error\ndata: ' + JSON.stringify(error) + '\n\n', {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+    const max = worstCharge(API_MODELS.opus);
+    writeSettings(f.sqlite, { 'llm.monthlyLimitMicroUsd': max });
+    expect((await collect(f.adapter.run(request('stream-error')))).at(-1)).toMatchObject({ type: 'error' });
+    expect(f.sqlite.prepare('SELECT status FROM api_charges WHERE callId=?').get('stream-error')).toEqual({ status: 'partial' });
+    const { spentMicroUsd, heldMicroUsd } = monthUsage(f.sqlite);
+    expect(spentMicroUsd > 0).toBe(sawUsage);
+    expect(heldMicroUsd + spentMicroUsd).toBe(max);
+  });
+  it('holds a sent reservation when no HTTP response arrives before startup timeout', async () => {
+    const f = await fixture(async (_url, init) => new Promise<Response>((_resolve, reject) => {
+      init.signal!.addEventListener('abort', () => reject(new Error('transport timeout')), { once: true });
+    }));
+    const max = worstCharge(API_MODELS.opus);
+    writeSettings(f.sqlite, { 'llm.monthlyLimitMicroUsd': max });
+    const req = request('no-response');
+    req.timeouts.startupMs = 50;
+    expect((await collect(f.adapter.run(req))).at(-1)).toMatchObject({ type: 'error', code: 'startup_timeout' });
+    expect(monthUsage(f.sqlite)).toMatchObject({ spentMicroUsd: 0, heldMicroUsd: max, apiCalls: 1 });
   });
   it.each([
     ['max_tokens', 'api_truncated'],
