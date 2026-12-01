@@ -693,12 +693,21 @@ test.describe('panels M2', () => {
     await expect(live.getByTestId('sp-badge')).toHaveCount(0);
     await expect(page.getByTestId('followup-input')).toHaveCount(0); // a translation has no follow-up input
     await expect(page.getByTestId('regenerate')).toBeVisible();
+    await expect(page.getByTestId('pn-author-figure')).toHaveCount(0);
 
     await inject(page, 'requestAction', { kind: 'figure', anchor: area, imagePng: pngB64, capture: { widthPx: 60, heightPx: 40 } });
     const img = page.getByTestId('pn-thread-image');
     await expect(img).toBeVisible();
     expect(await img.getAttribute('src')).toMatch(/^blob:/);
     expect(await img.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(60);
+    const comparison = page.getByTestId('pn-author-figure');
+    await comparison.locator('summary').press('Enter');
+    const chooseFigure = comparison.getByRole('combobox');
+    await expect(chooseFigure).toHaveValue('');
+    await expect(comparison.getByTestId('pn-author-caption')).toHaveCount(0);
+    await chooseFigure.selectOption({ index: 1 });
+    await expect(comparison.getByTestId('pn-author-caption')).toHaveText('Overview of the synthetic registration pipeline.');
+    await expect(img).toBeVisible();
     expect(mockViolations(page)).toEqual([]);
     expect(errors).toEqual([]);
   });

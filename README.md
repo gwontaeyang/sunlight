@@ -78,6 +78,8 @@ Select a line and press **E** to explain it, **T** to translate, or **C** to ask
 
 In the AI panel choose **논문 한눈에 요약 → 요약 만들기** for a one-screen summary: the problem and motivation, the core method, the main results (with the numbers the paper reports), its limits, and its contribution. Each part is labelled by its source, and anything the paper does not state is marked rather than invented. It keeps working if you leave the page, and **다시 만들기** replaces it.
 
+When the paper has a saved abstract, expand **저자 초록** to read the authors’ words alongside the AI summary. In a figure discussion, **저자 그림 캡션과 비교** lets you choose an indexed caption to compare with your crop. Both views use text already in your library.
+
 ### Turn a selection into review questions
 
 | Light | Dark |

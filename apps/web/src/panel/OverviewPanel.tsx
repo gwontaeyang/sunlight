@@ -5,6 +5,7 @@ import type { Citation } from '@study-paper/shared/contracts/domain';
 import { overviewCitations, splitOverview } from '@study-paper/shared/overview';
 import { StoredMarkup, useStoredPair } from '../markdown/renderStored';
 import { useReaderStore } from '../state/readerStore';
+import { AuthorAbstract } from './AuthorSources';
 import { usePanelApi } from './panelApi';
 import { isActive, useRunStream } from './useRunStream';
 
@@ -34,7 +35,7 @@ function OverviewResult({ result }: { result: NonNullable<OverviewDto['result']>
   );
 }
 
-export function OverviewPanel({ paperId, uploaded, unavailable }: { paperId: string; uploaded: boolean; unavailable?: string }) {
+export function OverviewPanel({ paperId, uploaded, unavailable, abstract }: { paperId: string; uploaded: boolean; unavailable?: string; abstract?: string | null }) {
   const api = usePanelApi();
   const cache = useQueryClient();
   const saved = useQuery({
@@ -71,6 +72,7 @@ export function OverviewPanel({ paperId, uploaded, unavailable }: { paperId: str
   return (
     <section data-testid="pn-overview" aria-label="논문 한눈에 요약" className="min-h-0 overflow-y-auto pb-3 text-sl-ui text-sl-body">
       <p className="mb-2 text-sl-muted">읽기 전에 문제와 결과를 짚어 보는 AI 요약입니다.</p>
+      <AuthorAbstract text={abstract} />
       {uploaded && <p data-testid="pn-overview-upload" className="mb-2 rounded-sl-control bg-sl-subtle p-2 text-sl-muted">
         업로드 PDF의 공부 자료는 원문 인용과 식 번호를 검증하지 않습니다. 설명과 수식은 PDF를 함께 보며 확인하세요.
       </p>}

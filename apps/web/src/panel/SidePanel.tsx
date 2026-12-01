@@ -97,8 +97,8 @@ function loadLayout(): { width: number; hidden: boolean } {
   }
 }
 
-export function SidePanel({ paperId, uploaded = false, textExcerpts = false, overviewUnavailable }: {
-  paperId: string; uploaded?: boolean; textExcerpts?: boolean; overviewUnavailable?: string;
+export function SidePanel({ paperId, uploaded = false, textExcerpts = false, overviewUnavailable, abstract }: {
+  paperId: string; uploaded?: boolean; textExcerpts?: boolean; overviewUnavailable?: string; abstract?: string | null;
 }) {
   const [tab, setTab] = useState<Tab>('ai');
   const [overviewOpen, setOverviewOpen] = useState(false);
@@ -223,7 +223,7 @@ export function SidePanel({ paperId, uploaded = false, textExcerpts = false, ove
                 className="mb-2 flex shrink-0 items-center justify-between rounded-sl-control border border-sl-edge bg-sl-surface px-3 py-1.5 text-left text-sl-ui font-semibold text-sl-ink hover:bg-sl-subtle">
                 논문 한눈에 요약 <span aria-hidden="true">{overviewOpen ? '−' : '+'}</span>
               </button>
-              {overviewOpen && <OverviewPanel key={paperId} paperId={paperId} uploaded={uploaded} unavailable={overviewUnavailable} />}
+              {overviewOpen && <OverviewPanel key={paperId} paperId={paperId} uploaded={uploaded} unavailable={overviewUnavailable} abstract={abstract} />}
               <div className={overviewOpen || tab !== 'ai' ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
                 <AiTab paperId={paperId} />
               </div>

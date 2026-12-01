@@ -14,6 +14,7 @@ import { LatexView } from '../markdown/latex';
 import { pairStored, StoredMarkup, useStoredPair } from '../markdown/renderStored';
 import type { SpPhase } from '../markdown/SpMarkdown';
 import { useReaderStore } from '../state/readerStore';
+import { FigureCaptionComparison } from './AuthorSources';
 import { usePanelApi } from './panelApi';
 import { isActive, type RunRequest, type RunStreamState, type useRunStream } from './useRunStream';
 
@@ -364,7 +365,10 @@ export function CaptureImage({ paperId, fileId, testId = 'pn-thread-image', clas
 function ThreadHead({ paperId, thread }: { paperId: string; thread: ThreadDto }) {
   const structure = useContext(StructureContext);
   if (thread.kind !== 'figure' && thread.kind !== 'equation') return null;
-  if (thread.imageFileId) return <CaptureImage paperId={paperId} fileId={thread.imageFileId} />;
+  if (thread.imageFileId) return <>
+    <CaptureImage paperId={paperId} fileId={thread.imageFileId} />
+    {thread.kind === 'figure' && structure && <FigureCaptionComparison key={thread.id} figures={structure.figures} />}
+  </>;
   const eq = thread.equationId ? equationById(structure, thread.equationId) : null;
   if (!eq) return null;
   return (
