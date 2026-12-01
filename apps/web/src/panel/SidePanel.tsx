@@ -242,9 +242,8 @@ export function SidePanel({ paperId, uploaded = false, textExcerpts = false, ove
               ) : <EquationsTab paperId={paperId} focusEquationId={focus?.tab === 'equations' ? (focus.equationId ?? null) : null} focusNonce={focus?.nonce ?? 1} />}
             </div>
             <div className={`flex min-h-0 flex-1 flex-col px-4 py-3 ${tab === 'references' ? '' : 'hidden'}`}>
-              {uploaded ? (
-                <p className="text-sl-reading text-sl-body">이 PDF의 참고문헌은 자동으로 색인되지 않습니다. 논문 끝의 참고문헌 목록에서 확인하세요.</p>
-              ) : <ReferencesTab paperId={paperId} focusOrdinal={focus?.tab === 'references' ? (focus.referenceOrdinal ?? null) : null} focusNonce={focus?.nonce ?? 1} />}
+              <ReferencesTab paperId={paperId} uploaded={uploaded} focusId={focus?.tab === 'references' ? focus.referenceId : undefined}
+                focusOrdinal={focus?.tab === 'references' ? (focus.referenceOrdinal ?? null) : null} focusNonce={focus?.nonce ?? 1} />
             </div>
             <div className={`flex min-h-0 flex-1 flex-col px-4 py-3 ${tab === 'glossary' ? '' : 'hidden'}`}>
               <GlossaryTab paperId={paperId} />

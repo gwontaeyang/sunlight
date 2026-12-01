@@ -12,6 +12,7 @@ export type { JumpResult, PanelTab };
 export interface PanelFocus {
   tab: PanelTab;
   referenceOrdinal?: number;
+  referenceId?: string;
   equationId?: string;
   highlightId?: string;
   noteId?: string;

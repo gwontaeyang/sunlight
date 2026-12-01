@@ -346,6 +346,33 @@ export const ReferenceDto = z.object({
   /** id of the li.ltx_bibitem in source.html (null when the item has none). */
   htmlId: NullableString,
 });
+// Comparison is confined to indexed bibliography entries. Keep every original row so duplicate
+// entries can each be opened in their paper. An unversioned arXiv match identifies the work only.
+const ComparisonPaper = PaperSummaryDto.pick({ id: true, title: true, source: true }).extend({
+  referenceCount: z.number().int().nonnegative(),
+  hasIdentifier: z.boolean(),
+});
+export const ReferenceComparisonEntry = ReferenceDto.pick({
+  id: true, ordinal: true, label: true, title: true, rawText: true, doi: true, arxivId: true,
+});
+const ReferenceMatch = z.enum(['doi', 'arxiv-version', 'arxiv-work']);
+export const ReferenceComparisonResponse = z.object({
+  current: ComparisonPaper,
+  other: ComparisonPaper,
+  direct: z.array(ReferenceComparisonEntry.extend({ matchedBy: ReferenceMatch })),
+  common: z.array(z.object({
+    current: z.array(ReferenceComparisonEntry).min(1),
+    other: z.array(ReferenceComparisonEntry).min(1),
+    matchedBy: ReferenceMatch,
+    inLibraryPaperId: IdSchema.nullable(),
+    libraryVersionUnconfirmed: z.boolean(),
+  })),
+  unresolved: z.array(z.object({
+    side: z.enum(['current', 'other']),
+    reference: ReferenceComparisonEntry,
+    reason: z.enum(['missing_id', 'version_mismatch', 'version_unknown', 'conflicting_ids']),
+  })),
+});
 export const StructureResponse = z.object({
   structureSource: StructureSource.nullable(),
   sections: z.array(SectionDto),
@@ -708,6 +735,10 @@ export const API_SCHEMAS = {
   // Raw application/pdf body (no JSON body schema); the file name travels in the X-SP-Filename header.
   'papers.upload': { response: UploadPaperResponse },
   'references.find': { body: ReferenceSearchRequest, response: ReferenceSearchResponse },
+  'references.compare': {
+    params: IdParams.extend({ otherId: IdSchema }).refine(p => p.id !== p.otherId, { message: 'select two different papers' }),
+    response: ReferenceComparisonResponse,
+  },
   'collections.list': { response: ListCollectionsResponse },
   'collections.create': { body: CreateCollectionRequest, response: CollectionDto },
   'collections.patch': { params: IdParams, body: PatchCollectionRequest, response: CollectionDto },
@@ -777,6 +808,8 @@ export type ReferenceSearchRequest = z.infer<typeof ReferenceSearchRequest>;
 export type ReferenceCandidate = z.infer<typeof ReferenceCandidate>;
 export type ReferenceSearchResponse = z.infer<typeof ReferenceSearchResponse>;
 export type ReferenceDto = z.infer<typeof ReferenceDto>;
+export type ReferenceComparisonEntry = z.infer<typeof ReferenceComparisonEntry>;
+export type ReferenceComparisonResponse = z.infer<typeof ReferenceComparisonResponse>;
 export type CardItemDto = z.infer<typeof CardItemDto>;
 export type ListThreadsResponse = z.infer<typeof ListThreadsResponse>;
 export type ListPapersResponse = z.infer<typeof ListPapersResponse>;

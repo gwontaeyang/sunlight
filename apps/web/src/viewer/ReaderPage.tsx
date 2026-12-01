@@ -11,7 +11,7 @@ import { SettingsLink, AiSetupHint, useAiSettings } from '../settings/SettingsPa
 // The store uses PaperSummaryDto.ai for AI availability, including text excerpts for larger uploads.
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'wouter';
+import { Link, useSearch } from 'wouter';
 import type { PaperDetailDto } from '@study-paper/shared/contracts/api';
 import { api } from '../api/client';
 import { qk } from '../api/queryKeys';
@@ -65,6 +65,14 @@ export function ReaderPage({ paperId }: { paperId: string }) {
       openPaper(paperId, state);
     } else setPaperState(state);
   }, [paper.data, paperId, openPaper, setPaperState]);
+
+  // openPaper clears pending focus, so open a linked bibliography entry after the new paper is loaded.
+  const referenceId = new URLSearchParams(useSearch()).get('reference');
+  const focusPanel = useReaderStore(s => s.focusPanel);
+  const loadedPaperId = paper.data?.id;
+  useEffect(() => {
+    if (loadedPaperId === paperId && referenceId) focusPanel({ tab: 'references', referenceId });
+  }, [loadedPaperId, paperId, referenceId, focusPanel]);
 
   const theme = useThemeStore((s) => s.theme);
   const tone = useThemeStore((s) => s.tone);

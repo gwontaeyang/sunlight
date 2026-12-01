@@ -1,5 +1,6 @@
 // A user-initiated lookup sends bibliographic metadata only. Candidate links are returned to the reader;
 // the server never fetches a DOI, publisher URL, or full text while searching.
+import { doiOf } from './doi';
 import type { ReferenceCandidate, ReferenceSearchRequest } from '@study-paper/shared/contracts/api';
 import { NetworkDisabledError, assertNetworkAllowed, isNetworkDisabled } from '../security/network';
 import { parseAtomEntries, pdfUrl, RETRYABLE_STATUSES } from './arxivApi';
@@ -26,10 +27,6 @@ export interface ReferenceSearchOptions {
 
 function clean(value: unknown, max: number): string {
   return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trimEnd() : '';
-}
-function doiOf(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length > 2048 || !/^10\.\d{4,9}\/[^\s<>\\\u0000-\u001f\u007f]+$/u.test(value)) return null;
-  return value.split('/').some(p => p === '.' || p === '..') ? null : value;
 }
 
 function words(value: string): string[] {

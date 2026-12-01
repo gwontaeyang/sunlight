@@ -1,7 +1,8 @@
 import { and, asc, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { ReferenceCandidate } from '@study-paper/shared/contracts/api';
 import { papers } from '../db/schema';
-import { HttpError, routeBody, routeJson, type AppDeps, type RouteModule } from '../deps';
+import { HttpError, routeBody, routeJson, routeParams, type AppDeps, type RouteModule } from '../deps';
+import { compareReferences } from '../referenceComparison';
 import { parseArxivInput } from '../ingest/arxivId';
 import { ingestService } from '../ingest/pipeline';
 import { ReferenceSearchError } from '../ingest/referenceSearch';
@@ -36,6 +37,11 @@ function matchLibrary(deps: AppDeps, candidates: ReferenceCandidate[]): Referenc
 }
 
 export const referencesRoutes: RouteModule = deps => ({
+  'references.compare': c => {
+    const { id, otherId } = routeParams(c, 'references.compare');
+    const result = deps.sqlite.transaction(() => compareReferences(deps.db, id, otherId))();
+    return routeJson(c, 'references.compare', result);
+  },
   'references.find': async c => {
     const query = await routeBody(c, 'references.find');
     const signal = AbortSignal.any([c.req.raw.signal, deps.shutdown]);
