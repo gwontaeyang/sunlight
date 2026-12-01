@@ -8,6 +8,9 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { assertNotRealDataDir, compare, DB_REL, MANIFEST, restore, sha256File, snapshot, SNAPSHOT_JSON, SnapshotCheckError, SnapshotUsageError, verify, type RenameFn } from '../../../../scripts/lib/dataSnapshot';
+import { markSent, reserve, settle } from '../../src/byok/billing';
+import { API_MODELS, zeroCounts } from '../../src/byok/prices';
+import { readSettings, writeSettings } from '../../src/byok/settings';
 import { storeCapture } from '../../src/captures';
 import { openSqlite, toDrizzle } from '../../src/db/client';
 import { migrateWithBackup } from '../../src/db/migrate';
@@ -15,8 +18,8 @@ import { ALL_SEED_PAPERS, SEED_LINKS_PAPER_ID, SEED_M2_PAPER_ID, SEED_PAPER_ID, 
 import { acquireInstanceLock } from '../../src/instanceLock';
 import { dataPaths, ensureDataDirs } from '../../src/paths';
 import { makeTestPngBase64 } from '../helpers/png';
-import { REPO_ROOT, runCommand, runProbe, waitFor } from '../helpers/proc';
-import { startTestServer } from '../helpers/server';
+import { REPO_ROOT, runCommand, runProbe, serverEnv, startWithPortRetry, stopProcess, waitFor } from '../helpers/proc';
+import { freePort, startTestServer } from '../helpers/server';
 import { fileTempDir, tempDir } from '../helpers/tmp';
 
 const NOW = 1_700_000_000_000;
@@ -814,7 +817,8 @@ describe('signals from outside on the documented command forms; temp DB copies o
    * A preload (NODE_OPTIONS --import, so the command line stays the documented one) that stops the CLI — inside one of
    * its synchronous stretches — at a named point until the test writes `go`: `dbcopy` = right after a temp DB copy
    * (sp-snapdb-*) is written · `partial` = snapshot copying papers/ into its .partial-* staging · `staging` = restore
-   * copying the snapshot into its .restore-* staging · `rename1` = right after restore's rename 1 (live → aside). It
+   * copying the snapshot into its .restore-* staging · `beforeRename1` / `rename1` = before / after live → aside ·
+   * `rename2` = after staging → live. It
    * writes `at` when it stops and records every sp-snapdb-* directory made in `copies`. In the npm process (which loads
    * it too through NODE_OPTIONS) it only records in `forwarded` each signal npm passes on to its child.
    */
@@ -847,8 +851,10 @@ if (point && dir && (process.argv[1] ?? '').endsWith('data-snapshot.ts')) {
     if (point === 'staging' && /\\.restore-\\d+$/.test(s)) stop(s);
   };
   fs.renameSync = function (a, b) {
+    if (point === 'beforeRename1' && /-m2-aside-\\d+$/.test(String(b))) stop(String(a));
     renameSync.call(this, a, b);
     if (point === 'rename1' && /-m2-aside-\\d+$/.test(String(b))) stop(String(b));
+    if (point === 'rename2' && /\\.restore-\\d+$/.test(String(a))) stop(String(b));
   };
   syncBuiltinESMExports();
 } else if (point && dir) {
@@ -912,7 +918,7 @@ if (point && dir && (process.argv[1] ?? '').endsWith('data-snapshot.ts')) {
    * its own process group, waits until it stops at `point`, sends `sig` from outside — to the whole group (a terminal's
    * Ctrl-C) or to the top process only (npm: after npm has passed it on to the CLI) — and lets it go on.
    */
-  async function interrupt(form: Form, args: string[], point: string, sig: 'SIGINT' | 'SIGTERM', to: 'group' | 'top'): Promise<Interrupted> {
+  async function interrupt(form: Form, args: string[], point: string, sig: 'SIGINT' | 'SIGTERM' | 'SIGKILL', to: 'group' | 'top'): Promise<Interrupted> {
     const dir = tempDir('sp-snap-sig-');
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('VITEST') && k !== 'TEST' && k !== 'NODE_ENV' && !k.toLowerCase().startsWith('npm_')) env[k] = v;
@@ -970,6 +976,108 @@ if (point && dir && (process.argv[1] ?? '').endsWith('data-snapshot.ts')) {
   const sqliteTouch = (dir: string) => withDb(dir, (db) => db.prepare(`INSERT INTO threads (id, paperId, kind, title, createdAt, updatedAt) VALUES ('t-live', ?, 'chat', 'live', 1, 1)`).run(SEED_M2_PAPER_ID));
 
   const FORMS: Form[] = ['node', 'npm'];
+
+  async function killRestore(data: string, snap: string, point: string): Promise<void> {
+    const r = await interrupt('node', ['restore', '--snapshot', snap, '--data', data], point, 'SIGKILL', 'top');
+    expect(r.at, r.stderr).not.toBeNull();
+    expect(r.signal).toBe('SIGKILL');
+    expect(existsSync(join(data, '..', '.data.snapshot-swap.json'))).toBe(true);
+  }
+
+  it.skipIf(process.platform === 'win32').each(['beforeRename1', 'rename1', 'rename2'])(
+    'real server recovers the correct library, PDF and charge ledger after SIGKILL at %s', async point => {
+      const data = freshData();
+      const root = join(data, '..');
+      const snap = snapDirNear(data);
+      const pdf = join(data, 'papers', SEED_PAPER_ID, 'paper.pdf');
+      const snapshotBytes = readFileSync(pdf);
+      const snapshotTitle = withDb(data, db => {
+        writeSettings(db, { 'llm.monthlyLimitMicroUsd': 30_000_000 });
+        return (db.prepare('SELECT title FROM papers WHERE id=?').get(SEED_PAPER_ID) as { title: string }).title;
+      });
+      await snapshot({ data, out: snap });
+
+      appendFileSync(pdf, '\n% saved after the snapshot\n');
+      const liveBytes = readFileSync(pdf);
+      const liveTitle = 'Changed after the snapshot';
+      withDb(data, db => {
+        const hash = sha256File(pdf);
+        db.prepare('UPDATE papers SET title=?, pdfSha256=? WHERE id=?').run(liveTitle, hash, SEED_PAPER_ID);
+        db.prepare("UPDATE files SET bytes=?, sha256=? WHERE paperId=? AND kind='pdf'").run(liveBytes.length, hash, SEED_PAPER_ID);
+        writeSettings(db, { 'llm.monthlyLimitMicroUsd': 9_000_000 });
+        reserve(db, 'after-snapshot', API_MODELS.opus, 'g', 'message');
+        markSent(db, 'after-snapshot');
+        settle(db, 'after-snapshot', API_MODELS.opus, { ...zeroCounts(), input: 100 }, true);
+      });
+      const env = serverEnv(root, 'data', await freePort());
+      await killRestore(data, snap, point);
+      expect(existsSync(data)).toBe(point !== 'rename1');
+
+      const server = await startWithPortRetry(env, freePort);
+      const committed = point === 'rename2';
+      try {
+        expect(server.output()).toContain('listening on');
+        const url = `http://127.0.0.1:${server.port}`;
+        const html = await (await fetch(url)).text();
+        const token = /name="sp-token" content="([0-9a-f]+)"/.exec(html)?.[1];
+        expect(token).toBeTruthy();
+        const headers = { 'X-SP-Token': token! };
+        const paperUrl = `${url}/api/papers/${SEED_PAPER_ID}`;
+        const detail = await fetch(paperUrl, { headers });
+        expect(detail.status).toBe(200);
+        expect(await detail.json()).toMatchObject({ id: SEED_PAPER_ID, title: committed ? snapshotTitle : liveTitle });
+        const response = await fetch(paperUrl + '/pdf', { headers });
+        expect(response.status).toBe(200);
+        expect(Buffer.from(await response.arrayBuffer()).equals(committed ? snapshotBytes : liveBytes)).toBe(true);
+      } finally { await stopProcess(server.child); }
+      expect(await server.exit).toBe(0);
+      withDb(data, db => {
+        expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
+        expect(db.pragma('foreign_key_check')).toEqual([]);
+        expect(db.prepare('SELECT callId, spent, held, status FROM api_charges').all()).toEqual([
+          { callId: 'after-snapshot', spent: 400, held: 0, status: 'settled' },
+        ]);
+        expect(readSettings(db)['llm.monthlyLimitMicroUsd']).toBe(9_000_000);
+      });
+      expect(existsSync(join(root, '.data.snapshot-swap.json'))).toBe(false);
+      const staging = siblings(data, '.restore-');
+      expect(staging).toHaveLength(committed ? 0 : 1);
+      if (!committed) {
+        const stagedPdf = join(root, staging[0]!, 'papers', SEED_PAPER_ID, 'paper.pdf');
+        expect(readFileSync(stagedPdf).equals(snapshotBytes)).toBe(true);
+      }
+      const asides = siblings(data, '-m2-aside-');
+      expect(asides).toHaveLength(committed ? 1 : 0);
+      if (committed) {
+        const aside = join(root, asides[0]!);
+        expect(withDb(aside, db => db.prepare('SELECT title FROM papers WHERE id=?').get(SEED_PAPER_ID))).toEqual({ title: liveTitle });
+        expect(readFileSync(join(aside, 'papers', SEED_PAPER_ID, 'paper.pdf')).equals(liveBytes)).toBe(true);
+      }
+    }, 60_000);
+
+  it.skipIf(process.platform === 'win32')('real server refuses an unrelated live directory after SIGKILL between renames', async () => {
+    const data = freshData();
+    const root = join(data, '..');
+    const snap = snapDirNear(data);
+    await snapshot({ data, out: snap });
+    const env = serverEnv(root, 'data', await freePort());
+    await killRestore(data, snap, 'rename1');
+    const [asideName] = siblings(data, '-m2-aside-');
+    const [stagingName] = siblings(data, '.restore-');
+    const aside = join(root, asideName!);
+    const staging = join(root, stagingName!);
+    const before = [tree(aside), tree(staging)];
+    mkdirSync(data); // replacement at the old pathname, with an unrelated inode
+    const server = await startWithPortRetry(env, freePort);
+    try {
+      expect(server.output()).not.toContain('listening on');
+      expect(await server.exit).not.toBe(0);
+      expect(server.output()).toMatch(/ambiguous interrupted snapshot restore/i);
+    } finally { await stopProcess(server.child); }
+    expect(existsSync(join(data, DB_REL))).toBe(false);
+    expect(existsSync(join(root, '.data.snapshot-swap.json'))).toBe(true);
+    expect([tree(aside), tree(staging)]).toEqual(before);
+  }, 60_000);
 
   it.each(FORMS)('%s form: snapshot stopped while a temp DB copy exists or while papers/ is copied — no copy, no .partial-*, no snapshot, data and lock as before', async (form) => {
     for (const [point, sig, to] of [['dbcopy', 'SIGINT', 'group'], ['partial', 'SIGTERM', 'top']] as const) {

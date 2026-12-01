@@ -32,6 +32,7 @@ import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } fr
 import { reconcileRestoreBilling } from '../../apps/server/src/byok/restoreBilling';
 import { openSqlite, type Sqlite } from '../../apps/server/src/db/client';
 import { hasInterruptedRestore } from '../../apps/server/src/db/restore';
+import { beginSnapshotSwap, finishSnapshotSwap, swapDirectories, syncSnapshotDirectory } from '../../apps/server/src/db/snapshotSwap';
 import { DEFAULT_MIGRATIONS_FOLDER, MIGRATIONS_TABLE } from '../../apps/server/src/db/migrate';
 import { acquireInstanceLock, InstanceLockError, type InstanceLock } from '../../apps/server/src/instanceLock';
 import { dataPaths } from '../../apps/server/src/paths';
@@ -191,6 +192,7 @@ async function copyTree(src: string, dst: string, fileMode: number, dirMode: num
         await checkpoint();
       } else throw new SnapshotUsageError(`${sp} is neither a regular file nor a directory (refused)`);
     }
+    syncSnapshotDirectory(d);
   };
   await walk(src, dst);
   return { files, bytes };
@@ -694,8 +696,7 @@ export async function restore(o: { snapshot: string; data: string }, se: Snapsho
   };
   if (readdirSync(data).length > 0 && !(isDirAt('db') && isDirAt('papers'))) throw new SnapshotUsageError(`--data ${data} is not a data directory (no db/ and papers/) and not empty; nothing changed`);
   const epoch = now();
-  const staging = `${data}.restore-${epoch}`;
-  const aside = join(dirname(data), `${basename(data)}-m2-aside-${epoch}`);
+  const { staging, aside } = swapDirectories(data, epoch);
   assertNotRealDataDir('staging', staging, env);
   assertNotRealDataDir('aside', aside, env);
   requireAbsent('staging', staging);
@@ -730,8 +731,13 @@ export async function restore(o: { snapshot: string; data: string }, se: Snapsho
       } catch (error) {
         throw new SnapshotCheckError(`reconciling BYOK charges failed: ${(error as Error).message}; ${data} is unchanged`, { ...base, error: 'billing reconciliation failed' });
       }
-      // the last checkpoint: from rename 1 on, nothing yields until both renames are done (or the first is undone)
+      const db = openSync(join(staging, DB_REL), 'r+');
+      try { fsyncSync(db); } finally { closeSync(db); }
+      syncSnapshotDirectory(join(staging, 'db'));
+      syncSnapshotDirectory(staging);
+      // The journal is durable before either rename. A subsequent owner can recover before opening SQLite.
       await checkpoint();
+      beginSnapshotSwap(data, epoch);
     } catch (e) {
       rmSync(staging, { recursive: true, force: true });
       throw e;
@@ -741,9 +747,11 @@ export async function restore(o: { snapshot: string; data: string }, se: Snapsho
       rename(data, aside);
     } catch (e) {
       rmSync(staging, { recursive: true, force: true });
+      finishSnapshotSwap(data);
       throw new SnapshotCheckError(`moving ${data} aside failed: ${(e as Error).message}; ${data} is unchanged`, { ...base, error: (e as Error).message });
     }
     dirNow = aside;
+    syncSnapshotDirectory(dirname(data));
     // rename 2: staging → live
     try {
       rename(staging, data);
@@ -760,8 +768,10 @@ export async function restore(o: { snapshot: string; data: string }, se: Snapsho
       }
       dirNow = data;
       rmSync(staging, { recursive: true, force: true });
+      finishSnapshotSwap(data);
       throw new SnapshotCheckError(`installing the snapshot failed: ${(e2 as Error).message}; ${data} was put back unchanged`, { ...base, error: (e2 as Error).message });
     }
+    finishSnapshotSwap(data);
     return { ...base, ok: true, aside, dataAt: data };
   } finally {
     dropLock(held, dirNow);

@@ -10,6 +10,7 @@
 import Database from 'better-sqlite3';
 import { closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { recoverSnapshotSwap } from './db/snapshotSwap';
 
 export type LockRole = 'server' | 'restore';
 export interface LockInfo {
@@ -118,6 +119,8 @@ export function acquireInstanceLock(lockFile: string, role: LockRole, opts: Acqu
     }
     // Honour a live marker from versions that did not take the SQLite lock. Only the OS lock owner
     // can replace a stale marker; no contender can enter while this owner or its release is active.
+    // Recreating run/ during the gap between the two renames would create an empty library.
+    if (basename(runDir) === 'run') recoverSnapshotSwap(dataDir);
     mkdirSync(runDir, { recursive: true, mode: 0o700 });
     const existing = readLock(lockFile);
     if (existing?.info && isAlive(existing.info)) throw new InstanceLockError(existing.info, lockFile);
