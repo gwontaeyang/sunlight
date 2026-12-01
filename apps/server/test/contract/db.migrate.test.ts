@@ -1,4 +1,4 @@
-import { appendFileSync, cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { openSqlite } from '../../src/db/client';
@@ -22,6 +22,14 @@ async function freshDb() {
   const r = await migrateWithBackup(sqlite, { backupsDir: join(dir, 'backups') });
   return { dir, sqlite, r };
 }
+
+function setCheckoutEol(folder: string, eol: string): void {
+  for (const name of readdirSync(folder).filter(name => name.endsWith('.sql'))) {
+    const path = join(folder, name);
+    writeFileSync(path, readFileSync(path, 'utf8').replace(/\r?\n/g, eol));
+  }
+}
+
 const names = (sqlite: ReturnType<typeof openSqlite>, type: string) =>
   (sqlite.prepare(`SELECT name FROM sqlite_master WHERE type=? AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__drizzle%' ORDER BY name`).all(type) as { name: string }[]).map((r) => r.name);
 
@@ -46,6 +54,67 @@ describe('DB migration (PLAN 6)', () => {
     expect(r).toEqual({ applied: [], backupPath: null });
     expect(dump()).toBe(before);
     sqlite.close();
+  });
+
+  it.each([
+    { name: 'CRLF DB on LF checkout', before: '\r\n', after: '\n' },
+    { name: 'LF DB on CRLF checkout', before: '\n', after: '\r\n' },
+  ])('accepts all shipped migrations for $name and preserves the recorded hashes', async ({ before, after }) => {
+    const dir = tempDir();
+    const folder = join(dir, 'drizzle');
+    cpSync(DEFAULT_MIGRATIONS_FOLDER, folder, { recursive: true });
+    const opts = { backupsDir: join(dir, 'backups'), migrationsFolder: folder };
+    const sqlite = openSqlite(join(dir, 'db.sqlite'));
+    try {
+      setCheckoutEol(folder, before);
+      await migrateWithBackup(sqlite, opts);
+      const rows = () => sqlite.prepare('SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at').all();
+      const original = rows();
+      expect(original).toHaveLength(6);
+      setCheckoutEol(folder, after);
+      expect(await migrateWithBackup(sqlite, opts)).toEqual({ applied: [], backupPath: null });
+      expect(rows()).toEqual(original);
+    } finally { sqlite.close(); }
+  });
+
+  it('rejects mixed EOLs, edits and a reordered journal across checkouts', async () => {
+    const { dir, sqlite } = await freshDb();
+    const folder = join(dir, 'drizzle');
+    cpSync(DEFAULT_MIGRATIONS_FOLDER, folder, { recursive: true });
+    setCheckoutEol(folder, '\r\n');
+    const opts = { backupsDir: join(dir, 'backups'), migrationsFolder: folder };
+    const file = join(folder, '0000_init.sql');
+    const original = readFileSync(file, 'utf8');
+    const journal = join(folder, 'meta', '_journal.json');
+    try {
+      writeFileSync(file, original.replace('\r\n', '\n'));
+      await expect(migrateWithBackup(sqlite, opts)).rejects.toThrow(/history mismatch at 0000_init.*SQL text/);
+      writeFileSync(file, original + '-- comment\r\n');
+      await expect(migrateWithBackup(sqlite, opts)).rejects.toThrow(/history mismatch at 0000_init.*SQL text/);
+      writeFileSync(file, original);
+      const reordered = JSON.parse(readFileSync(journal, 'utf8'));
+      [reordered.entries[0], reordered.entries[1]] = [reordered.entries[1], reordered.entries[0]];
+      writeFileSync(journal, JSON.stringify(reordered));
+      await expect(migrateWithBackup(sqlite, opts)).rejects.toThrow(/history mismatch at 0001_citations_triggers.*order\/timestamp/);
+      expect(existsSync(opts.backupsDir)).toBe(false);
+    } finally { sqlite.close(); }
+  });
+
+  it.each([
+    { name: 'edited historical SQL', tag: '0000_init' },
+    { name: 'a future migration', tag: '0006_extra' },
+  ])('keeps exact hash matching for $name even when only EOLs differ between the two copies', async ({ tag }) => {
+    const dir = tempDir();
+    const folder = migrationsWithExtra(dir, '0006_extra', 'SELECT 1;\n');
+    if (tag === '0000_init') appendFileSync(join(folder, tag + '.sql'), '\n-- modified SQL\n');
+    setCheckoutEol(folder, '\r\n');
+    const opts = { backupsDir: join(dir, 'backups'), migrationsFolder: folder };
+    const sqlite = openSqlite(join(dir, 'db.sqlite'));
+    try {
+      await migrateWithBackup(sqlite, opts);
+      setCheckoutEol(folder, '\n');
+      await expect(migrateWithBackup(sqlite, opts)).rejects.toThrow(`migration history mismatch at ${tag}`);
+    } finally { sqlite.close(); }
   });
 
   it('deleting a paper cascades and the triggers leave no orphan citation; usage rows are kept', async () => {

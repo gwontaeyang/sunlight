@@ -6,6 +6,7 @@ import { migrate as drizzleMigrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { backupDatabase } from './backup';
 import type { Sqlite } from './client';
+import { migrationHashesMatch } from './migrationHashes';
 
 export const DEFAULT_MIGRATIONS_FOLDER = fileURLToPath(new URL('../../drizzle', import.meta.url));
 export const MIGRATIONS_TABLE = '__drizzle_migrations';
@@ -67,7 +68,7 @@ export function verifyAppliedMigrations(sqlite: Sqlite, migrationsFolder = DEFAU
   applied.forEach((row, i) => {
     const f = files[i]!;
     const tag = tags[i]?.tag ?? `#${i}`;
-    if (Number(row.created_at) !== f.folderMillis || row.hash !== f.hash) {
+    if (Number(row.created_at) !== f.folderMillis || !migrationHashesMatch(tag, f.folderMillis, row.hash, f.hash)) {
       throw new MigrationError(`migration history mismatch at ${tag}: the database was migrated with a different ${Number(row.created_at) !== f.folderMillis ? 'migration order/timestamp' : 'SQL text'} than this checkout. Applied migrations must never be edited or reordered; restore a backup or check out the matching code`, null);
     }
   });
