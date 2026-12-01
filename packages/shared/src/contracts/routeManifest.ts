@@ -14,9 +14,9 @@ export type Milestone = 0 | 1 | 2 | 3 | 4;
 export const GATED_MILESTONE: Milestone = 2;
 
 /** A is an implementation checkpoint. Only an accepted product stage advances the checked-in gate. */
-export const STAGES = ['m2', 'a', 'c2', 'study', 'upload', 'ref-find', 'overview', 'selection-review', 'text-search', 'notes-export', 'ref-compare', 'glossary-index', 'b', 'c1', 'd'] as const;
+export const STAGES = ['m2', 'a', 'c2', 'study', 'upload', 'ref-find', 'overview', 'selection-review', 'text-search', 'notes-export', 'ref-compare', 'glossary-index', 'page-bookmarks', 'b', 'c1', 'd'] as const;
 export type GateStage = (typeof STAGES)[number];
-export const GATED_STAGE: GateStage = 'glossary-index';
+export const GATED_STAGE: GateStage = 'page-bookmarks';
 
 export function gateStage(preview: string | undefined, accepted: GateStage = GATED_STAGE): GateStage {
   if (!preview) return accepted;
@@ -108,4 +108,7 @@ export const ROUTE_MANIFEST = [
   { route: 'papers.exportMd', owner: 'A', milestone: 4, stage: 'notes-export' },
   { route: 'references.compare', owner: 'A', milestone: 3, stage: 'ref-compare' },
   { route: 'glossary.otherPapers', owner: 'B', milestone: 3, stage: 'glossary-index' },
+  { route: 'bookmarks.list', owner: 'A', milestone: 3, stage: 'page-bookmarks' },
+  { route: 'bookmarks.put', owner: 'A', milestone: 3, stage: 'page-bookmarks' },
+  { route: 'bookmarks.delete', owner: 'A', milestone: 3, stage: 'page-bookmarks' },
 ] as const satisfies readonly RouteManifestEntry[];

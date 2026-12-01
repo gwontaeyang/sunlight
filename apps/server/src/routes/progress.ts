@@ -4,7 +4,7 @@
 //   paper's pageCount is 400, a paper without pages yet 409.
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { ProgressDto } from '@study-paper/shared/contracts/api';
-import { papers, readingProgress, sections } from '../db/schema';
+import { pageBookmarks, papers, readingProgress, sections } from '../db/schema';
 import { HttpError, notFound, routeBody, routeJson, routeParams, type AppDeps, type RouteModule } from '../deps';
 
 function livePaper(deps: AppDeps, id: string) {
@@ -16,6 +16,30 @@ function livePaper(deps: AppDeps, id: string) {
 const toDto = (r: typeof readingProgress.$inferSelect): ProgressDto => ({ sectionId: r.sectionId, state: r.state, updatedAt: r.updatedAt });
 
 export const progressRoutes: RouteModule = (deps) => ({
+  'bookmarks.list': (c) => {
+    const { id } = routeParams(c, 'bookmarks.list');
+    livePaper(deps, id);
+    const bookmarks = deps.db.select({ page: pageBookmarks.page, name: pageBookmarks.name }).from(pageBookmarks)
+      .where(eq(pageBookmarks.paperId, id)).orderBy(asc(pageBookmarks.page)).all();
+    return routeJson(c, 'bookmarks.list', { bookmarks });
+  },
+  'bookmarks.put': async (c) => {
+    const params = routeParams(c, 'bookmarks.put');
+    const { name } = await routeBody(c, 'bookmarks.put');
+    const paper = livePaper(deps, params.id);
+    const page = Number(params.page);
+    if (paper.pageCount === null) throw new HttpError(409, 'conflict', 'the paper has no pages yet');
+    if (page > paper.pageCount) throw new HttpError(400, 'validation', 'page is beyond the last page');
+    deps.db.insert(pageBookmarks).values({ paperId: paper.id, page, name })
+      .onConflictDoUpdate({ target: [pageBookmarks.paperId, pageBookmarks.page], set: { name } }).run();
+    return routeJson(c, 'bookmarks.put', { page, name });
+  },
+  'bookmarks.delete': (c) => {
+    const { id, page } = routeParams(c, 'bookmarks.delete');
+    livePaper(deps, id);
+    deps.db.delete(pageBookmarks).where(and(eq(pageBookmarks.paperId, id), eq(pageBookmarks.page, Number(page)))).run();
+    return c.body(null, 204);
+  },
   'progress.list': (c) => {
     const { id } = routeParams(c, 'progress.list');
     livePaper(deps, id);

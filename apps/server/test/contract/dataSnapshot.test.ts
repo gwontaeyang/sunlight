@@ -155,9 +155,10 @@ describe('data-snapshot (I6)', () => {
   it('1. snapshot → verify → live changed (paper deleted, file added, row added) → restore: every set file of live = snapshot, the aside keeps the changed state, DB integrity ok', async () => {
     const data = freshData();
     const snap = snapDirNear(data);
+    withDb(data, db => db.prepare('INSERT INTO page_bookmarks (paperId, page, name) VALUES (?, 1, ?)').run(SEED_LINKS_PAPER_ID, 'Return here'));
     const s = await snapshot({ data, out: snap });
-    expect(s.tables).toMatchObject({ papers: 4, threads: 1, messages: 2, citations: 1, highlights: 1 });
-    expect(s.migrations).toEqual(['0000_init', '0001_citations_triggers', '0002_m2', '0003_api', '0004_study_path', '0005_overview']);
+    expect(s.tables).toMatchObject({ papers: 4, threads: 1, messages: 2, citations: 1, highlights: 1, page_bookmarks: 1 });
+    expect(s.migrations).toEqual(['0000_init', '0001_citations_triggers', '0002_m2', '0003_api', '0004_study_path', '0005_overview', '0006_page_bookmarks']);
     const v = await verify({ snapshot: snap });
     expect(v).toMatchObject({ ok: true, failureCount: 0, paperRows: 4, paperDirs: 4, papersWithoutDir: 0, unreferencedFiles: 0 });
     const snapSet = Object.fromEntries(Object.entries(tree(snap)).filter(([k]) => k !== SNAPSHOT_JSON && k !== MANIFEST));
@@ -178,6 +179,7 @@ describe('data-snapshot (I6)', () => {
       expect(db.pragma('foreign_key_check')).toEqual([]);
       expect(db.prepare(`SELECT count(*) AS n FROM papers`).get()).toEqual({ n: 4 });
       expect(db.prepare(`SELECT id FROM threads ORDER BY id`).all()).toEqual([{ id: 't1' }]);
+      expect(db.prepare('SELECT * FROM page_bookmarks').all()).toEqual([{ paperId: SEED_LINKS_PAPER_ID, page: 1, name: 'Return here' }]);
     });
     // the replaced directory is kept with the changed state
     expect(existsSync(join(r.aside!, 'papers', SEED_M2_PAPER_ID, 'added.bin'))).toBe(true);

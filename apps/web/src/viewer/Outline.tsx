@@ -17,6 +17,7 @@
 // Without structure: "목차 없음" and, when the paper can be upgraded, the same upgrade control as the Library.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
+import { PageBookmarks } from './PageBookmarks';
 import type { JobDto, ProgressDto, SectionDto } from '@study-paper/shared/contracts/api';
 import type { ReadingState } from '@study-paper/shared/contracts/domain';
 import { api } from '../api/client';
@@ -57,12 +58,14 @@ const STATE_ORDER: readonly ReadingState[] = ['unread', 'skimmed', 'understood',
 export interface OutlineProps {
   paperId: string;
   uploaded?: boolean;
+  viewingPdf?: boolean;
+  revealBookmark?: () => void;
   /** structureUpgrade.available of papers.get (the upgrade control when there is no structure). */
   upgradeAvailable: boolean;
   upgradeJob?: JobDto | null;
 }
 
-export function Outline({ paperId, uploaded, upgradeAvailable, upgradeJob }: OutlineProps) {
+export function Outline({ paperId, uploaded, upgradeAvailable, upgradeJob, viewingPdf = true, revealBookmark }: OutlineProps) {
   // keeps the control (and a final failure's reason) after papers.get turns available off (C-R1-04)
   const upgradeSeen = useUpgradeStore((s) => s.byPaper[paperId] !== undefined);
   const qc = useQueryClient();
@@ -188,6 +191,7 @@ export function Outline({ paperId, uploaded, upgradeAvailable, upgradeJob }: Out
           </div>
         </div>
       )}
+      <PageBookmarks key={paperId} paperId={paperId} viewingPdf={viewingPdf} reveal={revealBookmark} />
       {hasStructure && (
         <div className="shrink-0 border-t border-sl-line px-3.5 pt-3 pb-4" data-testid="rd-progress-legend">
           <span className="text-sl-label text-sl-meta">절별 읽기 상태</span>

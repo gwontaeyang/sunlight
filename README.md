@@ -60,7 +60,9 @@ Follow the Linux quick start inside your **WSL** distribution, then open the pri
 
 ## Read a paper
 
-For a local PDF, Sunlight takes the title from its metadata or filename (you can edit it in the library). Bookmarks become the table of contents; without them, Sunlight looks for headings in the layout, and an image-only scan may have no outline or selectable text. For a PDF without a LaTeX source, quotes stay unverified and equation deep reading is unavailable, and large documents use sampled text for AI context.
+For a local PDF, Sunlight takes the title from its metadata or filename (you can edit it in the library). Embedded PDF bookmarks become the table of contents; without them, Sunlight looks for headings in the layout, and an image-only scan may have no outline or selectable text. For a PDF without a LaTeX source, quotes stay unverified and equation deep reading is unavailable, and large documents use sampled text for AI context.
+
+To mark a page for yourself, open **내 페이지 북마크** in the outline, name the current page and save it. Select the name to return to that page the next time you open the paper.
 
 ### Ask about a passage
 

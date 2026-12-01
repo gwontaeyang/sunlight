@@ -68,6 +68,7 @@ export interface ReaderStore {
   paperState: PaperState;
   selection: ReaderSelection | null;
   pendingAction: ReaderAction | null;
+  currentPage: number | null;
   currentSectionId: string | null;
   navigator: ReaderNavigator | null;
   /** M2: pending focus request for the panels (C sets, D consumes). */
@@ -78,6 +79,7 @@ export interface ReaderStore {
   openPaper(paperId: string, state: PaperState): void;
   setPaperState(state: PaperState): void;
   setSelection(s: ReaderSelection | null): void;
+  setCurrentPage(page: number | null): void;
   setCurrentSectionId(id: string | null): void;
   /** C calls; D subscribes to pendingAction. */
   requestAction(a: ReaderAction): void;
@@ -109,6 +111,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
   paperState: EMPTY_STATE,
   selection: null,
   pendingAction: null,
+  currentPage: null,
   currentSectionId: null,
   navigator: null,
   panelFocus: null,
@@ -117,6 +120,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
   openPaper: (paperId, state) => set({ paperId, paperState: state, selection: null, pendingAction: null, currentSectionId: null, panelFocus: null, canGoBack: false }),
   setPaperState: (paperState) => set({ paperState }),
   setSelection: (selection) => set({ selection }),
+  setCurrentPage: (currentPage) => set({ currentPage }),
   setCurrentSectionId: (currentSectionId) => set({ currentSectionId }),
   requestAction: (a) => set({ pendingAction: a }),
   consumeAction: () => set({ pendingAction: null }),

@@ -440,6 +440,17 @@ export const explainBacks = sqliteTable(
   (t) => [index('explain_backs_paperId_idx').on(t.paperId)],
 );
 
+// A reader's named page markers survive discarded/rebuilt section indexes.
+export const pageBookmarks = sqliteTable(
+  'page_bookmarks',
+  {
+    paperId: text('paperId').notNull().references(() => papers.id, { onDelete: 'cascade' }),
+    page: integer('page').notNull(),
+    name: text('name').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.paperId, t.page] })],
+);
+
 export const readingProgress = sqliteTable(
   'reading_progress',
   {

@@ -354,7 +354,7 @@ it('keeps health diagnostics available when stored provider settings cannot be d
     server.deps.sqlite.prepare('INSERT OR REPLACE INTO settings(key,valueJson) VALUES (?,?)').run('llm.backend', damaged);
     const degraded = await health();
     expect(degraded.status).toBe(200);
-    expect(JSON.parse(degraded.text)).toMatchObject({ ok: false, llm: 'mock', db: { ok: false, lastMigration: '0005_overview' } });
+    expect(JSON.parse(degraded.text)).toMatchObject({ ok: false, llm: 'mock', db: { ok: false, lastMigration: '0006_page_bookmarks' } });
     expect(JSON.parse(degraded.text)).not.toHaveProperty('backend');
     expect(degraded.text).not.toContain(damaged);
     server.deps.sqlite.prepare('DELETE FROM settings WHERE key=?').run('llm.backend');
@@ -540,7 +540,7 @@ it('upgrades a populated M2 database and verifies the backup retains its origina
   ).run();
   const before = db.prepare('SELECT hash FROM __drizzle_migrations ORDER BY created_at').all();
   const migrated = await migrateWithBackup(db, { backupsDir });
-  expect(migrated.applied).toEqual(['0003_api', '0004_study_path', '0005_overview']);
+  expect(migrated.applied).toEqual(['0003_api', '0004_study_path', '0005_overview', '0006_page_bookmarks']);
   expect(db.prepare('SELECT model,inputTokens,backend,executionMode FROM llm_calls WHERE runId=?').get('past')).toEqual({
     model: 'fable',
     inputTokens: 500,

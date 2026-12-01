@@ -122,7 +122,8 @@ export function ReaderPage({ paperId }: { paperId: string }) {
   if (paper.isError) return <div className="p-4 text-red-700">논문을 불러오지 못했습니다: {String((paper.error as Error).message)}</div>;
   const p = paper.data;
   const pdfOnly = p ? isPdfOnlyUpload(p.source, p.structureSource) : false;
-  const outline = p && <Outline paperId={paperId} uploaded={pdfOnly} upgradeAvailable={p.structureUpgrade.available} upgradeJob={p.structureUpgrade.job} />;
+  const outline = p && <Outline paperId={paperId} uploaded={pdfOnly} upgradeAvailable={p.structureUpgrade.available} upgradeJob={p.structureUpgrade.job}
+    viewingPdf={!studyOpen} revealBookmark={() => { setStudyPaper(null); if (!wide) closeDrawer(); }} />;
   const ai = p ? aiStatus(p) : null;
   return (
     <ReferenceLinksProvider key={paperId}>

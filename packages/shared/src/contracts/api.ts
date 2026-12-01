@@ -392,6 +392,10 @@ export const ListNotesResponse = z.object({ notes: z.array(NoteDto) });
 
 // Reading progress (M2)
 export const ProgressDto = z.object({ sectionId: IdSchema, state: ReadingState, updatedAt: EpochMsSchema });
+export const BOOKMARK_NAME_MAX = 120;
+const BookmarkName = z.string().trim().min(1).max(BOOKMARK_NAME_MAX);
+const BookmarkParams = z.object({ id: IdSchema, page: z.string().regex(/^[1-9]\d{0,8}$/) });
+export const PageBookmarkDto = z.object({ page: PageNumberSchema, name: BookmarkName });
 export const ListProgressResponse = z.object({ progress: z.array(ProgressDto) });
 export const PutProgressRequest = z.object({ state: ReadingState });
 
@@ -740,6 +744,9 @@ export const API_SCHEMAS = {
   'notes.create': { params: IdParams, body: CreateNoteRequest, response: NoteDto },
   'notes.patch': { params: IdParams, body: PatchNoteRequest, response: NoteDto },
   'notes.delete': { params: IdParams, response: null },
+  'bookmarks.list': { params: IdParams, response: z.object({ bookmarks: z.array(PageBookmarkDto) }) },
+  'bookmarks.put': { params: BookmarkParams, body: z.strictObject({ name: BookmarkName }), response: PageBookmarkDto },
+  'bookmarks.delete': { params: BookmarkParams, response: null },
   'progress.list': { params: IdParams, response: ListProgressResponse },
   'progress.put': { params: ProgressParams, body: PutProgressRequest, response: ProgressDto },
   // Raw application/pdf body (no JSON body schema); the file name travels in the X-SP-Filename header.

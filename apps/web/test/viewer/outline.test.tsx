@@ -84,6 +84,7 @@ beforeEach(() => {
       return h ? h(init) : json({ error: { code: 'not_found', message: `no mock for ${method} ${url}` } }, 404);
     }),
   );
+  useReaderStore.getState().setCurrentPage(null);
   useReaderStore.getState().registerNavigator(null);
   useReaderStore.getState().openPaper(PAPER, { readable: true, contextReady: true, structureReady: true });
 });
@@ -142,6 +143,41 @@ describe('<Outline>', () => {
     expect(none.getAttribute('title')).toBe(NO_ANCHOR_TITLE);
     fireEvent.click(none);
     expect(jumps).toEqual([id(3)]);
+  });
+
+  it('adds a named bookmark without an outline, reopens it at its page, and can delete it', async () => {
+    serve([]);
+    const jumpToPage = vi.fn();
+    useReaderStore.getState().registerNavigator({
+      jumpToPage, back: () => false, jumpToAnchor: () => {},
+      jumpToSection: async () => 'no_anchor', jumpToEquation: async () => 'no_anchor', jumpToCitation: async () => 'page_only',
+    });
+    useReaderStore.getState().setCurrentPage(2);
+    const path = `/api/papers/${PAPER}/bookmarks`;
+    let bookmarks: { page: number; name: string }[] = [];
+    routes[`GET ${path}`] = () => json({ bookmarks });
+    routes[`PUT ${path}/2`] = init => {
+      bookmarks = [{ page: 2, name: JSON.parse(String(init.body)).name }];
+      return json(bookmarks[0]);
+    };
+    routes[`DELETE ${path}/2`] = () => { bookmarks = []; return new Response(null, { status: 204 }); };
+
+    const first = renderOutline();
+    fireEvent.click(screen.getByTestId('rd-bookmarks-toggle'));
+    await screen.findByText('저장한 북마크가 없습니다.');
+    fireEvent.change(screen.getByLabelText('현재 2쪽 북마크 이름'), { target: { value: '  실험 조건  ' } });
+    fireEvent.click(screen.getByTestId('rd-bookmark-save'));
+    await screen.findByRole('button', { name: '2쪽 · 실험 조건' });
+    first.unmount();
+
+    useReaderStore.getState().setCurrentPage(1);
+    renderOutline();
+    fireEvent.click(screen.getByTestId('rd-bookmarks-toggle'));
+    fireEvent.click(await screen.findByRole('button', { name: '2쪽 · 실험 조건' }));
+    expect(jumpToPage).toHaveBeenCalledWith(2);
+    fireEvent.click(screen.getByRole('button', { name: '2쪽 실험 조건 북마크 삭제' }));
+    await screen.findByText('저장한 북마크가 없습니다.');
+    expect(calls.filter(c => c.method === 'PUT').map(c => [c.url, c.body])).toEqual([[`${path}/2`, { name: '실험 조건' }]]);
   });
 
   it('highlights readerStore.currentSectionId', async () => {

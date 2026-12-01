@@ -191,7 +191,8 @@ function ReaderViewer({ paperId, pdfDocument, initialPosition }: { paperId: stri
   // The pdf.js viewer once the vendored highlighter created it (published outside render, see utilsCallback).
   const [viewer, setViewer] = useState<ReaderPdfViewer | null>(null);
   // M3a: the page shown in the top bar ("3 / 8") and the page-number box.
-  const [pageNo, setPageNo] = useState(1);
+  const pageNo = useReaderStore((s) => s.currentPage) ?? 1;
+  const setPageNo = useReaderStore((s) => s.setCurrentPage);
   const [pageDraft, setPageDraft] = useState<string | null>(null);
   const barSlot = useContext(ReaderBarSlot);
   const viewerSeen = useRef<unknown>(null);
@@ -388,8 +389,9 @@ function ReaderViewer({ paperId, pdfDocument, initialPosition }: { paperId: stri
     return () => {
       viewer.eventBus.off('pagechanging', onPage);
       viewer.eventBus.off('pagesinit', onInit);
+      setPageNo(null);
     };
-  }, [viewer]);
+  }, [viewer, setPageNo]);
 
   // The current section once the structure arrives (no scroll needed).
   useEffect(() => {

@@ -8,7 +8,7 @@ import { tempDir } from '../helpers/tmp';
 
 const EXPECTED_TABLES = [
   'api_charges', 'citations', 'collections', 'equations', 'explain_backs', 'figures', 'files', 'glossary_terms', 'highlights', 'http_cache', 'jobs',
-  'llm_calls', 'messages', 'notes', 'page_texts', 'paper_card_items', 'paper_cards', 'paper_overviews', 'paper_references', 'papers', 'reading_progress',
+  'llm_calls', 'messages', 'notes', 'page_bookmarks', 'page_texts', 'paper_card_items', 'paper_cards', 'paper_overviews', 'paper_references', 'papers', 'reading_progress',
   'review_cards', 'review_logs', 'sections', 'settings', 'study_paths', 'threads',
 ];
 const EXPECTED_TRIGGERS = [
@@ -23,8 +23,9 @@ async function freshDb() {
   return { dir, sqlite, r };
 }
 
-function setCheckoutEol(folder: string, eol: string): void {
+function setCheckoutEol(folder: string, eol: string, historicalOnly = false): void {
   for (const name of readdirSync(folder).filter(name => name.endsWith('.sql'))) {
+    if (historicalOnly && !/^000[0-5]_/.test(name)) continue; // later migrations ship as LF on every OS
     const path = join(folder, name);
     writeFileSync(path, readFileSync(path, 'utf8').replace(/\r?\n/g, eol));
   }
@@ -36,13 +37,40 @@ const names = (sqlite: ReturnType<typeof openSqlite>, type: string) =>
 describe('DB migration (PLAN 6)', () => {
   it('a new DB gets every table and citation trigger, without a backup', async () => {
     const { sqlite, r } = await freshDb();
-    expect(r.applied).toEqual(['0000_init', '0001_citations_triggers', '0002_m2', '0003_api', '0004_study_path', '0005_overview']);
+    expect(r.applied).toEqual(['0000_init', '0001_citations_triggers', '0002_m2', '0003_api', '0004_study_path', '0005_overview', '0006_page_bookmarks']);
     expect(r.backupPath).toBeNull();
     expect(names(sqlite, 'table')).toEqual(EXPECTED_TABLES);
     expect(names(sqlite, 'trigger')).toEqual(EXPECTED_TRIGGERS);
     expect(sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(sqlite.pragma('journal_mode', { simple: true })).toBe('wal');
     sqlite.close();
+  });
+
+  it('upgrades the previous library with only the bookmark table and a restorable pre-upgrade backup', async () => {
+    const dir = tempDir();
+    const historical = join(dir, 'pre-bookmarks');
+    cpSync(DEFAULT_MIGRATIONS_FOLDER, historical, { recursive: true });
+    const journalPath = join(historical, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { idx: number }[] };
+    journal.entries = journal.entries.filter(entry => entry.idx < 6);
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const sqlite = openSqlite(join(dir, 'db.sqlite'));
+    const backupsDir = join(dir, 'backups');
+    try {
+      await migrateWithBackup(sqlite, { backupsDir, migrationsFolder: historical });
+      sqlite.prepare("INSERT INTO papers(id, source, title, ingestStatus, createdAt, updatedAt) VALUES ('p','upload','Notes','done',1,1)").run();
+      const oldTables = names(sqlite, 'table');
+      const upgrade = await migrateWithBackup(sqlite, { backupsDir });
+      expect(upgrade.applied).toEqual(['0006_page_bookmarks']);
+      expect(names(sqlite, 'table')).toEqual([...oldTables, 'page_bookmarks'].sort());
+      expect(sqlite.prepare('SELECT title FROM papers').get()).toEqual({ title: 'Notes' });
+      expect(upgrade.backupPath).toBeTruthy();
+      const backup = openSqlite(upgrade.backupPath!, { readonly: true });
+      try {
+        expect(names(backup, 'table')).toEqual(oldTables);
+        expect(backup.prepare('SELECT title FROM papers').get()).toEqual({ title: 'Notes' });
+      } finally { backup.close(); }
+    } finally { sqlite.close(); }
   });
 
   it('re-running is a no-op (no pending migration, schema unchanged)', async () => {
@@ -59,19 +87,19 @@ describe('DB migration (PLAN 6)', () => {
   it.each([
     { name: 'CRLF DB on LF checkout', before: '\r\n', after: '\n' },
     { name: 'LF DB on CRLF checkout', before: '\n', after: '\r\n' },
-  ])('accepts all shipped migrations for $name and preserves the recorded hashes', async ({ before, after }) => {
+  ])('accepts historical SQL line endings for $name and preserves every recorded hash', async ({ before, after }) => {
     const dir = tempDir();
     const folder = join(dir, 'drizzle');
     cpSync(DEFAULT_MIGRATIONS_FOLDER, folder, { recursive: true });
     const opts = { backupsDir: join(dir, 'backups'), migrationsFolder: folder };
     const sqlite = openSqlite(join(dir, 'db.sqlite'));
     try {
-      setCheckoutEol(folder, before);
+      setCheckoutEol(folder, before, true);
       await migrateWithBackup(sqlite, opts);
       const rows = () => sqlite.prepare('SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at').all();
       const original = rows();
-      expect(original).toHaveLength(6);
-      setCheckoutEol(folder, after);
+      expect(original).toHaveLength(7);
+      setCheckoutEol(folder, after, true);
       expect(await migrateWithBackup(sqlite, opts)).toEqual({ applied: [], backupPath: null });
       expect(rows()).toEqual(original);
     } finally { sqlite.close(); }
@@ -102,12 +130,17 @@ describe('DB migration (PLAN 6)', () => {
 
   it.each([
     { name: 'edited historical SQL', tag: '0000_init' },
-    { name: 'a future migration', tag: '0006_extra' },
+    { name: 'the first LF-pinned migration', tag: '0006_page_bookmarks' },
+    { name: 'a future migration', tag: '0007_extra' },
   ])('keeps exact hash matching for $name even when only EOLs differ between the two copies', async ({ tag }) => {
     const dir = tempDir();
-    const folder = migrationsWithExtra(dir, '0006_extra', 'SELECT 1;\n');
+    const folder = migrationsWithExtra(dir, '0007_extra', 'SELECT 1;\n');
     if (tag === '0000_init') appendFileSync(join(folder, tag + '.sql'), '\n-- modified SQL\n');
-    setCheckoutEol(folder, '\r\n');
+    setCheckoutEol(folder, '\r\n', true);
+    if (tag !== '0000_init') {
+      const path = join(folder, tag + '.sql');
+      writeFileSync(path, readFileSync(path, 'utf8').replace(/\r?\n/g, '\r\n'));
+    }
     const opts = { backupsDir: join(dir, 'backups'), migrationsFolder: folder };
     const sqlite = openSqlite(join(dir, 'db.sqlite'));
     try {
@@ -180,12 +213,12 @@ describe('DB migration (PLAN 6)', () => {
     // 2. the DB is newer than the code
     const withExtra = migrationsWithExtra(dir + '/extra', '0002_test_noop', 'SELECT 1;');
     await migrateWithBackup(sqlite, { backupsDir: join(dir, 'backups'), migrationsFolder: withExtra });
-    expect(count()).toBe(7);
+    expect(count()).toBe(8);
     await expect(migrateWithBackup(sqlite, { backupsDir: join(dir, 'backups') })).rejects.toThrow(/newer than the code/);
     // 3. a migration with an earlier timestamp appears (branch merge): order no longer matches
     const reordered = migrationsWithExtra(dir + '/reordered', '0002_test_other', 'SELECT 2;');
     await expect(migrateWithBackup(sqlite, { backupsDir: join(dir, 'backups'), migrationsFolder: reordered })).rejects.toThrow(/history mismatch at 0002_test_other/);
-    expect(count()).toBe(7); // nothing was applied by the failed attempts
+    expect(count()).toBe(8); // nothing was applied by the failed attempts
     sqlite.close();
   });
 

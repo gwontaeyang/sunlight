@@ -42,6 +42,9 @@ const APPENDIX_A: Record<string, [owner: 'A' | 'B' | 'supervisor', milestone: 0 
   'POST /papers/:id/notes': ['A', 2],
   'PATCH /notes/:id': ['A', 2],
   'DELETE /notes/:id': ['A', 2],
+  'GET /papers/:id/bookmarks': ['A', 3],
+  'PUT /papers/:id/bookmarks/:page': ['A', 3],
+  'DELETE /papers/:id/bookmarks/:page': ['A', 3],
   'GET /papers/:id/progress': ['A', 2],
   'PUT /papers/:id/progress/:sectionId': ['A', 2],
   'POST /papers/upload': ['A', 3],
@@ -162,7 +165,7 @@ describe('routes over HTTP (seed DB + MockLlm)', () => {
     const res = await call('GET', '/health');
     expect(res.status).toBe(200);
     const body = (API_SCHEMAS.health as RouteSchemas).response!.parse(JSON.parse(res.text));
-    expect(body).toMatchObject({ ok: true, db: { ok: true, lastMigration: '0005_overview' }, llm: 'mock' });
+    expect(body).toMatchObject({ ok: true, db: { ok: true, lastMigration: '0006_page_bookmarks' }, llm: 'mock' });
   });
 
   it('GET /papers and GET /papers/:id match the schemas', async () => {
