@@ -11,6 +11,11 @@ export function isWindows(platform: NodeJS.Platform = process.platform): boolean
   return platform === 'win32';
 }
 
+/** Windows environment names are case-insensitive; keep the original spelling when forwarding a variable. */
+export function envKey(name: string, platform: NodeJS.Platform = process.platform): string {
+  return isWindows(platform) ? name.toUpperCase() : name;
+}
+
 /** The path flavour of the active OS: path.win32 on Windows, path.posix elsewhere (identical to native on each). */
 export function activePath(): typeof posix {
   return isWindows() ? win32 : posix;

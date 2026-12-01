@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { ModelAlias } from '@study-paper/shared/contracts/tasks';
 import { initLiveLedger, readLiveLedger, stopLiveLedger, type LiveCaps } from '../llm/liveLedger';
 import { realDataDirPrefixOf } from './realDataDir';
+import { blocksSubscriptionEnv } from './subscriptionEnv';
 
 type Env = Record<string, string | undefined>;
 export const CAMPAIGN_ID = 'sunlight-m3';
@@ -186,9 +187,7 @@ export function checkManagedModelSettings(directory = '/etc/claude-code'): void 
       const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
       const schema = z.object({ model: z.unknown().optional(), env: z.record(z.string(), z.unknown()).optional() });
       const settings = schema.parse(value);
-      if (Object.hasOwn(settings, 'model') || Object.keys(settings.env ?? {}).some((key) =>
-        key === 'ANTHROPIC_MODEL' || /^ANTHROPIC_DEFAULT_.*_MODEL$/.test(key) || key === 'ANTHROPIC_BASE_URL' ||
-        key === 'ANTHROPIC_API_KEY' || key === 'ANTHROPIC_AUTH_TOKEN' || key.startsWith('CLAUDE_CODE_USE_'))) {
+      if (Object.hasOwn(settings, 'model') || Object.keys(settings.env ?? {}).some(blocksSubscriptionEnv)) {
         throw new Error('managed model or billing override');
       }
     } catch (error) {

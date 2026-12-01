@@ -9,6 +9,9 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { credentialDirectory } from '../../src/byok/credentials';
+import { childEnv } from '../../src/llm/claudeCli';
+import { checkManagedModelSettings } from '../../src/security/m3Campaign';
 import { resolveDataDir } from '../../src/security/runtimePaths';
 import { realDataDirPrefixOf } from '../../src/security/realDataDir';
 import { findTreeLink } from '../../src/security/dataTree';
@@ -16,17 +19,51 @@ import { restrictDirToCurrentUser } from '../../src/security/winAcl';
 import { tempDir } from '../helpers/tmp';
 
 const PLATFORM = Object.getOwnPropertyDescriptor(process, 'platform')!;
-function asWindows(fn: () => void): void {
-  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+function onPlatform(platform: NodeJS.Platform, fn: () => void): void {
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
   try {
     fn();
   } finally {
     Object.defineProperty(process, 'platform', PLATFORM);
   }
 }
+const asWindows = (fn: () => void) => onPlatform('win32', fn);
 
 const APPDATA = 'C:\\Users\\me\\AppData\\Roaming';
 const LOCALAPPDATA = 'C:\\Users\\me\\AppData\\Local';
+
+describe('Windows credentials and subscription environment', () => {
+  it('requires three distinct siblings even when drive, parent, separators and role names differ in case', () => {
+    asWindows(() => {
+      const env = { SP_DATA_DIR: 'C:/Scratch/Data', SP_CONFIG_PATH: 'c:\\scratch\\Config\\config.json', SP_SECRETS_DIR: 'C:/SCRATCH/keys' };
+      expect(credentialDirectory(env, true)).toBe('C:\\SCRATCH\\keys');
+      for (const changed of [
+        { SP_DATA_DIR: 'C:/SCRATCH/CONFIG' }, { SP_DATA_DIR: 'c:\\scratch\\KEYS' },
+        { SP_SECRETS_DIR: 'C:/Scratch/CONFIG' }, { SP_SECRETS_DIR: 'D:/Scratch/keys' },
+      ]) expect(() => credentialDirectory({ ...env, ...changed }, true)).toThrow('separate sibling directories');
+    });
+  });
+
+  it('strips every spelling of protected names on Windows and keeps the spelling of unrelated variables', () => {
+    const mixed = {
+      Anthropic_Api_Key: 'test', anthropic_api_key: 'test', Anthropic_Auth_Token: 'test',
+      anthropic_Base_Url: 'test', anthropic_custom_headers: 'test', AnTHROPIC_MODEL: 'test',
+      anthropic_default_Opus_model: 'test', Anthropic_small_fast_Model: 'test',
+      Claude_Code_Subagent_Model: 'test', claude_code_use_vertex: 'test', Sp_Secrets_Dir: 'test',
+    };
+    const safe = { Path: 'fixture', Claude_Config_Dir: 'fixture', ANTHROPIC_MODEL_NOTE: 'fixture' };
+    const env = { ...safe, ...mixed, ANTHROPIC_API_KEY: 'test', UNUSED: undefined };
+    asWindows(() => expect(childEnv(env)).toEqual(safe));
+    onPlatform('linux', () => expect(childEnv(env)).toEqual({ ...safe, ...mixed }));
+  });
+
+  it('applies the same case rules to env injected by managed CLI policy', () => {
+    const directory = tempDir();
+    writeFileSync(join(directory, 'managed-settings.json'), JSON.stringify({ env: { anthropic_custom_headers: 'test' } }));
+    asWindows(() => expect(() => checkManagedModelSettings(directory)).toThrow('could not be approved'));
+    onPlatform('linux', () => expect(() => checkManagedModelSettings(directory)).not.toThrow());
+  });
+});
 
 describe('win32 data directory (resolveDataDir)', () => {
   it('defaults to %APPDATA%\\Sunlight, falling back to %LOCALAPPDATA% then the home directory', () => {

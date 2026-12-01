@@ -19,6 +19,7 @@ import type { LlmErrorCode } from '@study-paper/shared/contracts/tasks';
 import { CHILD_KILL_GRACE_MS } from '../lifecycle';
 import type { ContentBlock, LlmAdapter, LlmEvent, LlmHealth, LlmRunRequest } from './adapter';
 import { campaignModel, checkManagedModelSettings, isApprovedFamily } from '../security/m3Campaign';
+import { blocksSubscriptionEnv } from '../security/subscriptionEnv';
 import { stopLiveLedger, guardLiveRun, watchLiveRun } from './liveLedger';
 import { resolveClaudeSpawn } from './claudeSpawn';
 
@@ -31,10 +32,7 @@ export const FORCE_RELEASE_MS = 5_000;
 export function childEnv(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
-    if (v === undefined) continue;
-    // Model switches: the main model, the per-alias defaults, the background (small/fast) model and the subagent model.
-    if (k === 'ANTHROPIC_MODEL' || /^ANTHROPIC_DEFAULT_.*_MODEL$/.test(k) || k === 'ANTHROPIC_SMALL_FAST_MODEL' || k === 'CLAUDE_CODE_SUBAGENT_MODEL') continue;
-    if (k === 'SP_SECRETS_DIR' || k === 'ANTHROPIC_CUSTOM_HEADERS' || k === 'ANTHROPIC_API_KEY' || k === 'ANTHROPIC_AUTH_TOKEN' || k === 'ANTHROPIC_BASE_URL' || k.startsWith('CLAUDE_CODE_USE_')) continue;
+    if (v === undefined || blocksSubscriptionEnv(k)) continue;
     out[k] = v;
   }
   return out;

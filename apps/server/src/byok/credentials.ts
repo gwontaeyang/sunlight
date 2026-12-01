@@ -13,11 +13,11 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { PutSecretRequest } from '@study-paper/shared/contracts/api';
 import { existingRealpath, realDataDirMatcher } from '../security/realDataDir';
-import { isWindows, pathEquals } from '../security/platform';
+import { activePath, isWindows, pathEquals } from '../security/platform';
 import { CredentialAclError, verifyCredentialAcl } from '../security/winAcl';
 
 type Env = Record<string, string | undefined>;
@@ -33,14 +33,16 @@ const O_NONBLOCK = constants.O_NONBLOCK ?? 0;
 export function credentialDirectory(env: Env, userLauncher: boolean): string {
   const { SP_SECRETS_DIR: raw, SP_DATA_DIR: data, SP_CONFIG_PATH: config } = env;
   if (!raw?.trim() || !data?.trim() || !config?.trim()) throw new Error('SP_DATA_DIR, SP_CONFIG_PATH and SP_SECRETS_DIR are required');
-  const roots = [resolve(data), dirname(resolve(config)), resolve(raw)];
+  const { dirname, resolve } = activePath();
+  const configFile = resolve(config);
+  const roots = [resolve(data), dirname(configFile), resolve(raw)];
   if (roots.some((dir, i) => roots.slice(0, i).some(other => pathEquals(dir, other))) ||
       !roots.every(dir => pathEquals(dirname(dir), dirname(roots[0]!))))
     throw new Error('data, config and secrets must be separate sibling directories');
-  if ([...roots, resolve(config)].some((path) => !pathEquals(existingRealpath(path), path)))
+  if ([...roots, configFile].some((path) => !pathEquals(existingRealpath(path), path)))
     throw new Error('linked application paths are forbidden');
   try {
-    const st = lstatSync(resolve(config));
+    const st = lstatSync(configFile);
     if (!st.isFile() || st.nlink !== 1) throw new Error('config must be an unlinked regular file');
   } catch (e) {
     if (!missing(e)) throw e;
