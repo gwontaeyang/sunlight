@@ -1,53 +1,112 @@
-// How `claude` is launched per OS (apps/server/src/llm/claudeSpawn.ts). Pure resolver: platform, env and the
-// file-existence probe are all injected, so the win32 PATH × PATHEXT search runs deterministically on Linux. Owner:
-// win-native.
+// Windows PATH and PATHEXT discovery runs on any host using the executable-file probe.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { resolveClaudeSpawn } from '../../src/llm/claudeSpawn';
+import { ClaudeCliAdapter } from '../../src/llm/claudeCli';
+import { startTestServer } from '../helpers/server';
+import { tempDir } from '../helpers/tmp';
+import { FAKE_CLAUDE, collect, makeRequest, writeScript } from './fakeCli';
 
 const ARGS = ['-p', '--model', 'haiku', '--system-prompt', 'a multi line\nprompt with spaces'];
-
-/** A case-insensitive file-existence probe, as the Windows filesystem is (PATHEXT entries are upper-case). */
-const existsIn = (present: string[]) => (p: string) => present.some((x) => x.toLowerCase() === p.toLowerCase());
+const existsIn = (present: string[]) => (p: string) => present.some(x => x.toLowerCase() === p.toLowerCase());
 
 describe('resolveClaudeSpawn', () => {
-  it('posix: runs claudeBin directly, never a shell (unchanged)', () => {
-    expect(resolveClaudeSpawn('claude', ARGS, { platform: 'linux' })).toEqual({ command: 'claude', args: ARGS, shell: false });
-    expect(resolveClaudeSpawn('/opt/bin/claude', ARGS, { platform: 'darwin' })).toEqual({ command: '/opt/bin/claude', args: ARGS, shell: false });
+  it('posix: a bare name and an explicit file run the same absolute executable without a shell', () => {
+    const opts = { platform: 'linux' as const, env: { PATH: '/other:/opt/bin' }, fileExists: (p: string) => p === '/opt/bin/claude' };
+    for (const bin of ['claude', '/opt/bin/claude']) {
+      expect(resolveClaudeSpawn(bin, ARGS, opts)).toEqual({ command: '/opt/bin/claude', args: ARGS, shell: false });
+    }
   });
 
-  it('win32: an explicit .exe path spawns directly (no shell → argv passes intact)', () => {
-    const plan = resolveClaudeSpawn('C:\\Program Files\\claude\\claude.exe', ARGS, { platform: 'win32', fileExists: () => true });
-    expect(plan).toEqual({ command: 'C:\\Program Files\\claude\\claude.exe', args: ARGS, shell: false });
+  it('a directory and a data file are never reported as an executable on POSIX', () => {
+    const dir = tempDir();
+    mkdirSync(join(dir, 'directory'));
+    writeFileSync(join(dir, 'data'), 'text', { mode: 0o600 });
+    for (const name of ['directory', 'data']) {
+      expect(resolveClaudeSpawn(name, ARGS, { platform: 'linux', env: { PATH: dir } })).toBeNull();
+    }
   });
 
-  it('win32: an explicit .cmd/.bat path needs the shell (Node cannot exec a batch wrapper directly)', () => {
-    expect(resolveClaudeSpawn('C:\\npm\\claude.cmd', ARGS, { platform: 'win32' }).shell).toBe(true);
-    expect(resolveClaudeSpawn('C:\\npm\\claude.bat', ARGS, { platform: 'win32' }).shell).toBe(true);
-    // the command and args are preserved either way
-    expect(resolveClaudeSpawn('C:\\npm\\claude.cmd', ARGS, { platform: 'win32' })).toMatchObject({ command: 'C:\\npm\\claude.cmd', args: ARGS });
+  it('win32: an explicit native path with spaces, with or without its suffix, runs directly', () => {
+    const command = 'C:\\Program Files\\claude\\claude.exe';
+    const opts = { platform: 'win32' as const, env: { PATHEXT: '.exe' }, fileExists: existsIn([command]) };
+    for (const bin of [command, command.slice(0, -4)]) {
+      expect(resolveClaudeSpawn(bin, ARGS, opts)).toEqual({ command, args: ARGS, shell: false });
+    }
+    expect(resolveClaudeSpawn('C:\\other\\claude.exe', ARGS, opts)).toBeNull();
   });
 
-  it('win32: a bare name resolves via PATH × PATHEXT, preferring a direct .exe over a .cmd shim', () => {
-    const env = { PATH: 'C:\\nodejs;C:\\npm', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
-    // Both a .cmd (in C:\npm) and an .exe (in C:\nodejs) exist: the .exe must win, with shell:false.
-    const plan = resolveClaudeSpawn('claude', ARGS, { platform: 'win32', env, fileExists: existsIn(['C:\\npm\\claude.cmd', 'C:\\nodejs\\claude.exe']) });
-    expect(plan).toEqual({ command: 'C:\\nodejs\\claude.EXE', args: ARGS, shell: false });
+  it('win32: explicit .cmd and .bat shims get a quoted command path and keep the argv', () => {
+    for (const ext of ['cmd', 'bat']) {
+      const bin = 'C:\\npm tools\\claude.' + ext;
+      expect(resolveClaudeSpawn(bin, ARGS, { platform: 'win32', fileExists: existsIn([bin]) }))
+        .toEqual({ command: '"' + bin + '"', args: ARGS, shell: true });
+    }
   });
 
-  it('win32: a bare name with only a .cmd shim on PATH falls back to the shell', () => {
+  it('win32: a native image wins over an earlier shim in PATH, including a quoted directory', () => {
+    const env = { PATH: 'C:\\npm;"C:\\Native Tools"', PATHEXT: '.CMD;.EXE' };
+    const fileExists = existsIn(['C:\\npm\\claude.cmd', 'C:\\Native Tools\\claude.exe']);
+    for (const name of ['claude', 'claude.EXE'])
+      expect(resolveClaudeSpawn(name, ARGS, { platform: 'win32', env, fileExists }))
+        .toEqual({ command: 'C:\\Native Tools\\claude.EXE', args: ARGS, shell: false });
+  });
+
+  it('win32: the first existing batch shim is used if no native image is available', () => {
     const env = { PATH: 'C:\\npm', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
     const plan = resolveClaudeSpawn('claude', ARGS, { platform: 'win32', env, fileExists: existsIn(['C:\\npm\\claude.cmd']) });
-    expect(plan).toEqual({ command: 'C:\\npm\\claude.CMD', args: ARGS, shell: true });
+    expect(plan).toEqual({ command: '"C:\\npm\\claude.CMD"', args: ARGS, shell: true });
   });
 
-  it('win32: an unresolved bare name falls back to the shell with the bare name (last resort)', () => {
-    const plan = resolveClaudeSpawn('claude', ARGS, { platform: 'win32', env: { PATH: 'C:\\empty' }, fileExists: () => false });
-    expect(plan).toEqual({ command: 'claude', args: ARGS, shell: true });
+  it('win32: a missing name or unsupported suffix does not fall back to a shell search', () => {
+    const opts = { platform: 'win32' as const, env: { PATH: 'C:\\empty', PATHEXT: '.JS;.EXE' }, fileExists: existsIn(['C:\\empty\\claude.js']) };
+    expect(resolveClaudeSpawn('missing', ARGS, opts)).toBeNull();
+    expect(resolveClaudeSpawn('claude', ARGS, opts)).toBeNull();
+    expect(resolveClaudeSpawn('C:\\empty\\claude.js', ARGS, opts)).toBeNull();
   });
 
-  it('win32: honours the default PATHEXT and the lowercase Path variable', () => {
-    // No PATHEXT given → default .COM;.EXE;.BAT;.CMD; only a .EXE exists, reached through the lowercase `Path`.
-    const plan = resolveClaudeSpawn('claude', ARGS, { platform: 'win32', env: { Path: 'C:\\tools' }, fileExists: existsIn(['C:\\tools\\claude.exe']) });
-    expect(plan).toEqual({ command: 'C:\\tools\\claude.EXE', args: ARGS, shell: false });
+  it('win32: PATH and PATHEXT names ignore case; absent PATHEXT uses the native default', () => {
+    const fileExists = existsIn(['C:\\tools\\claude.exe']);
+    for (const env of [{ Path: 'C:\\tools' }, { PATH: undefined, path: 'C:\\tools', pAtHeXt: '.EXE' }]) {
+      expect(resolveClaudeSpawn('claude', ARGS, { platform: 'win32', env, fileExists }))
+        .toEqual({ command: 'C:\\tools\\claude.EXE', args: ARGS, shell: false });
+    }
+  });
+
+  it('Settings and subscription selection recognize a Windows PATH containing only claude.exe', async () => {
+    let installed = true;
+    const cli = new ClaudeCliAdapter({
+      claudeBin: 'claude', platform: 'win32', env: { Path: 'C:\\Program Files\\CLI', PathExt: '.EXE' },
+      fileExists: path => installed && path === 'C:\\Program Files\\CLI\\claude.EXE',
+    });
+    const server = await startTestServer({ env: 'test', llm: cli });
+    try {
+      const settings = async () => {
+        const r = await server.req('/api/settings', { headers: { 'X-SP-Token': server.token } });
+        expect(r.status).toBe(200);
+        return JSON.parse(r.text) as { aiAvailable: boolean };
+      };
+      expect((await settings()).aiAvailable).toBe(true);
+      expect(server.deps.backends.select('chat').adapter).toBe(cli);
+      installed = false;
+      expect((await settings()).aiAvailable).toBe(false);
+      expect(await cli.health()).toMatchObject({ cliFound: false, cliVersion: null });
+      const event = await server.deps.backends.select('chat').adapter.run(makeRequest())[Symbol.asyncIterator]().next();
+      expect(event.value).toMatchObject({ type: 'error', code: 'cli_missing' });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('the version check and run use the executable from the supplied PATH after changing cwd', async () => {
+    const dir = tempDir('sp-cli-path-');
+    writeScript(dir, 'claude-test', 'if [ "$1" = "--version" ]; then echo 1.2.3; exit 0; fi\n' +
+      `exec "${process.execPath}" "${FAKE_CLAUDE}" "$@"`);
+    const opts = { claudeBin: 'claude-test', cwd: join(dir, 'private-cwd'), env: { ...process.env, PATH: dir, FAKE_CLAUDE_SCENARIO: 'ok' } };
+    const cli = new ClaudeCliAdapter(opts);
+    expect(cli.available()).toBe(true);
+    expect(await cli.health()).toMatchObject({ cliFound: true, cliVersion: '1.2.3' });
+    expect((await collect(opts, makeRequest())).terminal.type).toBe('result');
   });
 });

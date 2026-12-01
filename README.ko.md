@@ -54,6 +54,8 @@ npm run start:user -- --user-data
 
 논문·노트·설정은 `%APPDATA%\Sunlight`에 쌓입니다(그 옆에 `study_paper-config\`, `study_paper-secrets\`). DB 엔진(better-sqlite3)은 64비트 Windows용 미리 빌드된 바이너리를 함께 배포하므로, 일반적인 설치에는 컴파일러가 필요 없습니다. `npm ci`가 SQLite 네이티브 모듈을 불러오지 못한다고 할 때만(흔치 않은 Node·CPU 아키텍처 조합) **[Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/)**의 “C++를 사용한 데스크톱 개발” 워크로드를 설치하고 `npm ci`를 다시 실행하세요.
 
+Claude Code 구독을 선택하면 Sunlight가 PATH에서 `claude.exe`를 찾습니다. 다른 위치에 설치했다면 실행 전에 PowerShell에서 `$env:SP_CLAUDE_BIN`에 실행 파일의 전체 경로를 지정하세요. 여러 줄 프롬프트를 전달할 때는 `claude.exe`를 권장합니다. `.cmd`와 `.bat` 실행기는 Windows 명령 셸을 거칩니다.
+
 ### Windows (WSL)
 
 위 Linux 방식은 **WSL**(Windows Subsystem for Linux) 안에서 그대로 동작합니다. WSL 배포판에 Node 22를 설치하고 `./start.sh`를 실행한 뒤, 찍히는 `http://127.0.0.1:…` 주소를 Windows 브라우저에서 여세요.

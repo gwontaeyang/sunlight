@@ -19,24 +19,16 @@ import type { LlmErrorCode } from '@study-paper/shared/contracts/tasks';
 import { CHILD_KILL_GRACE_MS } from '../lifecycle';
 import type { ContentBlock, LlmAdapter, LlmEvent, LlmHealth, LlmRunRequest } from './adapter';
 import { campaignModel, checkManagedModelSettings, isApprovedFamily } from '../security/m3Campaign';
-import { blocksSubscriptionEnv } from '../security/subscriptionEnv';
+import { childEnv } from '../security/subscriptionEnv';
 import { stopLiveLedger, guardLiveRun, watchLiveRun } from './liveLedger';
-import { resolveClaudeSpawn } from './claudeSpawn';
+import { resolveClaudeSpawn, type ResolveSpawnOptions } from './claudeSpawn';
 
 export const MAX_LINE_CHARS = 16 * 1024 * 1024;
 export const STDERR_KEEP_BYTES = 64 * 1024;
 /** After SIGKILL: release resources even without a `close` event (PLAN 2.4). */
 export const FORCE_RELEASE_MS = 5_000;
 
-/** Environment variables the child must never see (PLAN 2.4, 3). */
-export function childEnv(env: Record<string, string | undefined>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) {
-    if (v === undefined || blocksSubscriptionEnv(k)) continue;
-    out[k] = v;
-  }
-  return out;
-}
+export { childEnv };
 
 /** argv of one run: constants and app settings only (model alias, effort, constant system prompt, schema). */
 export function buildArgs(req: Pick<LlmRunRequest, 'model' | 'effort' | 'system' | 'jsonSchema'>, model: string = req.model): string[] {
@@ -141,7 +133,7 @@ class Channel<T> {
   }
 }
 
-export interface ClaudeCliOptions {
+export interface ClaudeCliOptions extends ResolveSpawnOptions {
   claudeBin: string;
   /** Working directory of the child (<dataDir>/claude-cwd). Can be bound later with useCwdIfUnset(). */
   cwd?: string;
@@ -171,15 +163,19 @@ export class ClaudeCliAdapter implements LlmAdapter {
     this.cwd ??= cwd;
   }
 
+  available(): boolean {
+    return resolveClaudeSpawn(this.opts.claudeBin, [], this.opts) !== null;
+  }
+
   run(req: LlmRunRequest): AsyncIterable<LlmEvent> {
     return watchLiveRun(runChild(this.opts, this.cwd, req), { runId: req.runId });
   }
 
   health(): Promise<LlmHealth> {
+    const plan = resolveClaudeSpawn(this.opts.claudeBin, ['--version'], this.opts);
+    if (!plan) return Promise.resolve({ cliFound: false, cliVersion: null, loggedIn: null, detail: 'claude not found: ' + this.opts.claudeBin });
     return new Promise((resolve) => {
-      // shell on win32: `claude` is resolved via PATHEXT (claude.cmd / claude.exe); `--version` carries no complex
-      // args, so the shell is safe here (unlike a run's argv — see claudeSpawn.ts).
-      execFile(this.opts.claudeBin, ['--version'], { timeout: 10_000, env: childEnv(this.opts.env ?? process.env), shell: process.platform === 'win32' }, (err, stdout) => {
+      execFile(plan.command, plan.args, { timeout: 10_000, env: childEnv(this.opts.env ?? process.env), shell: plan.shell }, (err, stdout) => {
         if (err) {
           const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
           resolve({ cliFound: !missing, cliVersion: null, loggedIn: null, detail: (missing ? 'claude not found: ' : '') + (err.message.split('\n')[0] ?? 'error') });
@@ -248,7 +244,11 @@ async function* runChild(opts: ClaudeCliOptions, cwd: string | undefined, req: L
   try {
     // How to launch `claude` on this OS (claudeSpawn.ts): a direct executable on POSIX and on win32 when one is found,
     // else the win32 shell fallback for a .cmd/.bat shim. argv and the scrubbed env are unchanged on both OSes.
-    const plan = resolveClaudeSpawn(opts.claudeBin, buildArgs(req, campaign?.id), { env: opts.env ?? process.env });
+    const plan = resolveClaudeSpawn(opts.claudeBin, buildArgs(req, campaign?.id), opts);
+    if (!plan) {
+      yield { type: 'error', code: 'cli_missing', message: `claude CLI not found (${opts.claudeBin})`, retryable: false, partialText: '' };
+      return;
+    }
     // Live ledger (S, PLAN_M2 D25): the only spawn of a model child, inside the ledger's lock section.
     const g = guardLiveRun(req.model, { runId: req.runId, task: req.task }, () => spawn(plan.command, plan.args, { cwd, env: childEnv(opts.env ?? process.env), stdio: ['pipe', 'pipe', 'pipe'], shell: plan.shell }), { expectedCaps: campaign?.caps });
     if (!g.ok) {

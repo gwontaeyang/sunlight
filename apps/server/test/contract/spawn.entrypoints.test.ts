@@ -56,7 +56,7 @@ describe('spawn entry points', () => {
     // `.exec(` is left out of the member form: it is RegExp.prototype.exec, and a namespace import is refused above)
     expect(code.match(/(^|[^A-Za-z0-9_$.])(spawnSync|execSync|execFileSync|exec|fork)\s*\(/gm)).toBeNull();
     expect(code.match(/\.\s*(spawn|spawnSync|execSync|execFile|execFileSync|fork)\s*\(/g)).toBeNull();
-    expect(code).toMatch(/health\(\)[^{]*\{[\s\S]{0,200}execFile\(this\.opts\.claudeBin, \['--version'\]/);
+    expect(code).toMatch(/health\(\)[^{]*\{\s*const plan = resolveClaudeSpawn\(this\.opts\.claudeBin, \['--version'\], this\.opts\);[\s\S]*?execFile\(plan\.command, plan\.args,/);
     expect(code).toMatch(/run\(req: LlmRunRequest\): AsyncIterable<LlmEvent> \{\s*return watchLiveRun\(runChild\(/);
     expect(code).toMatch(/if \(type === 'rate_limit_event'\) \{\s*rateLimit = rateLimitFromEvent\(e\);\s*ch\.push\(\{ type: 'rate_limit', rateLimit \}\)/);
   });

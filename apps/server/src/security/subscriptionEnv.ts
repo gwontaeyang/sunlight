@@ -10,3 +10,12 @@ export function blocksSubscriptionEnv(name: string): boolean {
   const key = envKey(name);
   return blocked.has(key) || key.startsWith('CLAUDE_CODE_USE_') || /^ANTHROPIC_DEFAULT_.*_MODEL$/.test(key);
 }
+
+/** Use the same subscription environment for version checks and model calls. */
+export function childEnv(env: Record<string, string | undefined>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (value !== undefined && !blocksSubscriptionEnv(key)) out[key] = value;
+  }
+  return out;
+}

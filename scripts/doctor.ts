@@ -5,6 +5,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import { resolveClaudeSpawn } from '../apps/server/src/llm/claudeSpawn';
+import { childEnv } from '../apps/server/src/security/subscriptionEnv';
 
 /** = engines.node in package.json and .nvmrc (one exact version; .npmrc has engine-strict). */
 const REQUIRED_NODE = `v${(JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as { engines: { node: string } }).engines.node}`;
@@ -65,7 +67,9 @@ for (const mod of ['lightningcss', 'esbuild']) {
 const claudeBin = process.env.SP_CLAUDE_BIN ?? 'claude';
 if (process.env.SP_LLM === 'mock') add('claude', true, 'optional in API or mock mode');
 else try {
-  const v = execFileSync(claudeBin, ['--version'], { encoding: 'utf8', timeout: 20_000 }).trim();
+  const plan = resolveClaudeSpawn(claudeBin, ['--version']);
+  if (!plan) throw new Error('Claude Code is not installed');
+  const v = execFileSync(plan.command, plan.args, { encoding: 'utf8', timeout: 20_000, shell: plan.shell, env: childEnv(process.env) }).trim();
   add('claude', /\d+\.\d+\.\d+/.test(v), v + ' (optional for API key users)');
 } catch (e) {
   add('claude', true, 'optional for Anthropic API key users; install Claude Code for subscription mode');

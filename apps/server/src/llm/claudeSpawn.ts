@@ -1,68 +1,65 @@
-// How to launch the `claude` CLI on each OS, as a pure function (no child_process here, so the spawn-entry-point
-// inventory test still pins claudeCli.ts as the only model spawn). claudeCli.ts calls this, then does the one spawn.
-//
-// POSIX: run claudeBin directly, no shell (unchanged).
-//
-// Windows (win32): Node cannot exec a .cmd/.bat batch shim without a shell, and a shell (cmd.exe) mangles this app's
-// argv — the run carries a ~3 KB multi-line --system-prompt and sometimes a --json-schema, which cmd.exe would split
-// on spaces and reinterpret quotes/metacharacters. So we PREFER a directly-spawnable image (claude.exe / .com): run
-// it with shell:false, where Node quotes each argument and the real executable receives the argv intact. Only when no
-// such image can be found (a .cmd/.bat shim, or an unresolved bare name) do we fall back to shell:true — documented as
-// unreliable for long prompts; the README tells Windows users to install the native claude.exe or point SP_CLAUDE_BIN
-// at an .exe. SP_CLAUDE_BIN keeps working on both OSes (an explicit path is honoured as given).
-import { existsSync } from 'node:fs';
-import { win32 } from 'node:path';
+// Shared by the Settings preflight, version check and the model runner. Resolve the same regular file in the
+// launcher's environment before the child changes to its private working directory. No subprocess is started here.
+import { accessSync, constants, statSync } from 'node:fs';
+import { posix, win32 } from 'node:path';
+import { envValue } from '../security/platform';
 
 export interface SpawnPlan {
-  /** First argument to spawn(). */
   command: string;
-  /** argv (unchanged from buildArgs). */
   args: string[];
-  /** spawn()'s shell option. true only as the win32 last resort for a batch shim / unresolved bare name. */
+  /** Only .cmd/.bat shims require the Windows command interpreter. Prefer native images for multi-line argv. */
   shell: boolean;
 }
 
 export interface ResolveSpawnOptions {
   platform?: NodeJS.Platform;
   env?: Record<string, string | undefined>;
-  /** Injected in tests to resolve a synthetic PATH × PATHEXT without touching the real filesystem. */
-  fileExists?: (p: string) => boolean;
+  /** Models an executable regular file on the selected OS, for tests on other platforms. */
+  fileExists?: (path: string) => boolean;
 }
 
-/** Windows images Node can spawn directly without a shell. */
-const DIRECT_EXTS = new Set(['.exe', '.com']);
+function isExecutableFile(path: string, windows: boolean): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    if (!windows) accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
-/** Resolve how to spawn `claudeBin` with `args` on the active OS. See the file header for the win32 reasoning. */
-export function resolveClaudeSpawn(claudeBin: string, args: string[], opts: ResolveSpawnOptions = {}): SpawnPlan {
+const direct = new Set(['.exe', '.com']);
+const batch = new Set(['.cmd', '.bat']);
+
+export function resolveClaudeSpawn(bin: string, args: string[], opts: ResolveSpawnOptions = {}): SpawnPlan | null {
   const platform = opts.platform ?? process.platform;
-  if (platform !== 'win32') return { command: claudeBin, args, shell: false };
-
   const env = opts.env ?? process.env;
-  const exists = opts.fileExists ?? existsSync;
-  const hasSeparator = claudeBin.includes('\\') || claudeBin.includes('/');
-  const ext = win32.extname(claudeBin).toLowerCase();
-
-  // An explicit path, or a name that already carries an extension: honour it exactly.
-  if (hasSeparator || ext) {
-    return { command: claudeBin, args, shell: !DIRECT_EXTS.has(ext) };
+  const windows = platform === 'win32';
+  const executable = opts.fileExists ?? ((path: string) => isExecutableFile(path, windows));
+  const path = envValue(env, 'PATH', platform);
+  if (!windows) {
+    const candidates = bin.includes('/') ? [posix.resolve(bin)]
+      : (path ?? '/usr/bin:/bin').split(posix.delimiter).map(dir => posix.resolve(dir, bin));
+    const command = candidates.find(executable);
+    return command ? { command, args, shell: false } : null;
   }
 
-  // A bare name ("claude"): search PATH × PATHEXT, preferring a directly-spawnable image over a batch shim.
-  const pathext = (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD')
-    .split(';')
-    .map((e) => e.trim())
-    .filter(Boolean);
-  const dirs = (env.PATH ?? env.Path ?? '').split(win32.delimiter).filter(Boolean);
-  let shellFallback: string | null = null;
-  for (const dir of dirs) {
-    for (const pe of pathext) {
-      const candidate = win32.join(dir, claudeBin + pe);
-      if (!exists(candidate)) continue;
-      if (DIRECT_EXTS.has(pe.toLowerCase())) return { command: candidate, args, shell: false };
-      shellFallback ??= candidate; // first batch shim found; used only if no direct image exists
+  const explicit = /[\\/]/.test(bin) || /^[A-Za-z]:/.test(bin);
+  const bases = explicit ? [win32.resolve(bin)] : (path ?? '').split(win32.delimiter)
+    .map(dir => dir.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean).map(dir => win32.resolve(dir, bin));
+  const ext = win32.extname(bin);
+  const suffixes = ext ? [''] : (envValue(env, 'PATHEXT', platform) ?? '.COM;.EXE;.BAT;.CMD').split(';').map(s => s.trim());
+  let shim: string | undefined;
+  for (const base of bases) {
+    for (const suffix of suffixes) {
+      const kind = (ext || suffix).toLowerCase();
+      if (!direct.has(kind) && !batch.has(kind)) continue;
+      const command = base + suffix;
+      if (!executable(command)) continue;
+      if (direct.has(kind)) return { command, args, shell: false };
+      shim ??= command;
     }
   }
-  if (shellFallback) return { command: shellFallback, args, shell: true };
-  // Nothing on PATH: let the shell resolve "claude" via PATHEXT at spawn time (last resort).
-  return { command: claudeBin, args, shell: true };
+  // In shell mode Node joins the command and argv into one line. Keep a shim's path with spaces a single word.
+  return shim ? { command: '"' + shim + '"', args, shell: true } : null;
 }

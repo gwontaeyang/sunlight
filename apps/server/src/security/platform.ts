@@ -16,6 +16,14 @@ export function envKey(name: string, platform: NodeJS.Platform = process.platfor
   return isWindows(platform) ? name.toUpperCase() : name;
 }
 
+/** Node sorts names when passing Win32 child environments and takes the first spelling of a duplicate. */
+export function envValue(env: Record<string, string | undefined>, name: string, platform: NodeJS.Platform = process.platform): string | undefined {
+  if (!isWindows(platform)) return env[name];
+  const wanted = envKey(name, platform);
+  const key = Object.keys(env).sort().find(k => env[k] !== undefined && envKey(k, platform) === wanted);
+  return key === undefined ? undefined : env[key];
+}
+
 /** The path flavour of the active OS: path.win32 on Windows, path.posix elsewhere (identical to native on each). */
 export function activePath(): typeof posix {
   return isWindows() ? win32 : posix;

@@ -1,9 +1,8 @@
-import { accessSync, constants } from 'node:fs';
-import { delimiter, resolve } from 'node:path';
 import { TASK_SPECS, resolveModel, type ModelAlias, type TaskId } from '@study-paper/shared/contracts/tasks';
 import type { Sqlite } from '../db/client';
 import type { LlmAdapter } from '../llm/adapter';
 import { ClaudeCliAdapter } from '../llm/claudeCli';
+import { resolveClaudeSpawn } from '../llm/claudeSpawn';
 import { ApiProvider } from './provider';
 import { API_MODELS, PRICE_VERSION } from './prices';
 import { readSettings } from './settings';
@@ -40,17 +39,7 @@ export class Backends {
   available() {
     if (this.mode() === 'mock') return true;
     if (this.mode() === 'api') return this.provider.credentials.status().keyConfigured;
-    const paths = this.cliBin.includes('/')
-      ? [this.cliBin]
-      : (process.env.PATH ?? '').split(delimiter).map((d) => resolve(d, this.cliBin));
-    return paths.some((p) => {
-      try {
-        accessSync(p, constants.X_OK);
-        return true;
-      } catch {
-        return false;
-      }
-    });
+    return this.fallback instanceof ClaudeCliAdapter ? this.fallback.available() : resolveClaudeSpawn(this.cliBin, []) !== null;
   }
   select(task: TaskId): Selection {
     const settings = readSettings(this.sqlite);
