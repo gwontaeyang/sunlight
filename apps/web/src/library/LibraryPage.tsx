@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'wouter';
 import type { ImportPaperResponse, PaperSummaryDto } from '@study-paper/shared/contracts/api';
+import type { PaperStatus } from '@study-paper/shared/contracts/domain';
 import { api } from '../api/client';
 import { qk } from '../api/queryKeys';
 import { assignBibtexKeys } from '@study-paper/shared/bibtex';
@@ -23,6 +24,8 @@ import { TextSearch } from './TextSearch';
 import { openTextSearchHit } from '../viewer/searchJump';
 import { aiStatus } from './readiness';
 import { StructureBadge, StructureUpgradeControl } from './StructureUpgrade';
+import { ReadingListFilters, PaperReadingControls } from './ReadingListControls';
+import { useReadingList, type ReadingListPatch } from './useReadingList';
 
 export const LIST_POLL_MS = 1500;
 
@@ -60,10 +63,13 @@ export function LibraryPage() {
   const qc = useQueryClient();
   const { jobs, watch } = useJobProgress();
   const [input, setInput] = useState('');
+  const [readingStatus, setReadingStatus] = useState<PaperStatus | 'all'>('all');
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const readingList = useReadingList();
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const papers = useQuery({
     queryKey: qk.papers,
-    queryFn: () => api.call('papers.list'),
+    queryFn: ({ signal }) => api.call('papers.list', { signal }),
     refetchInterval: (q) => (q.state.data?.papers.some((p) => p.ingestStatus === 'running') ? LIST_POLL_MS : false),
   });
   const importPaper = useMutation({
@@ -89,6 +95,19 @@ export function LibraryPage() {
   for (const j of Object.values(jobs)) byPaper.set(j.paperId, j);
 
   const citeKeys = useMemo(() => papers.data && assignBibtexKeys(papers.data.papers), [papers.data]);
+  const allPapers = useMemo(() => papers.data?.papers.map(paper => {
+    const pending = readingList.pendingById.get(paper.id);
+    return pending ? { ...paper, ...pending } : paper;
+  }) ?? [], [papers.data, readingList.pendingById]);
+  // Keep a selected tag available even after removing it from its last paper; it can still be unchecked.
+  const tags = useMemo(() => [...new Set([...allPapers.flatMap(paper => paper.tags), ...selectedTags])]
+    .sort((a, b) => a.localeCompare(b, 'ko')), [allPapers, selectedTags]);
+  const visiblePapers = useMemo(() => {
+    const topics = new Set(selectedTags);
+    return allPapers.filter(paper => (readingStatus === 'all' || paper.status === readingStatus)
+      && (topics.size === 0 || paper.tags.some(tag => topics.has(tag))));
+  }, [allPapers, readingStatus, selectedTags]);
+  const filtering = readingStatus !== 'all' || selectedTags.length > 0;
   const count = papers.data?.papers.length;
   return (
     <div className="min-h-full bg-sl-surface text-sl-ink">
@@ -141,6 +160,15 @@ export function LibraryPage() {
           <TextSearch onHit={hit => openTextSearchHit(hit, navigate, false)} />
         </div>
         <div className="mt-6">
+          {papers.data && <>
+            <ReadingListFilters status={readingStatus} selectedTags={selectedTags} tags={tags}
+              onStatus={setReadingStatus} onTags={setSelectedTags}
+              onReset={() => { setReadingStatus('all'); setSelectedTags([]); }} />
+            {filtering && allPapers.length > 0 && <p role="status" className="mb-2 text-sl-label text-sl-muted">
+              {visiblePapers.length}편 표시 · 전체 {allPapers.length}편
+            </p>}
+          </>}
+          {readingList.error && <p role="alert" className="mb-2 text-sl-ui text-sl-body">{readingList.error}</p>}
           {papers.isLoading && <p className="text-sl-ui text-sl-meta">불러오는 중…</p>}
           {papers.isError && <p className="text-sl-ui text-red-700">목록을 불러오지 못했습니다: {(papers.error as Error).message}</p>}
           {papers.data && papers.data.papers.length === 0 && (
@@ -149,8 +177,12 @@ export function LibraryPage() {
               <p className="mt-1 text-sl-label text-sl-meta">arXiv 주소를 입력하거나 가지고 있는 PDF를 올려 보세요.</p>
             </div>
           )}
-          <ul className={papers.data?.papers.length ? 'border-t border-sl-edge' : ''} data-testid="paper-list">
-            {papers.data?.papers.map((p) => <PaperRow key={p.id} paper={p} citeKey={citeKeys?.get(p.id)} progress={byPaper.get(p.id)} watch={watch} />)}
+          {allPapers.length > 0 && visiblePapers.length === 0 && <p className="rounded-sl-control border border-dashed border-sl-line-strong px-4 py-6 text-center text-sl-ui text-sl-muted" data-testid="lib-filter-empty">
+            선택한 조건에 맞는 논문이 없습니다.
+          </p>}
+          <ul className={visiblePapers.length ? 'border-t border-sl-edge' : ''} data-testid="paper-list">
+            {visiblePapers.map((p) => <PaperRow key={p.id} paper={p} citeKey={citeKeys?.get(p.id)} progress={byPaper.get(p.id)} watch={watch}
+              readingPending={readingList.pendingById.has(p.id)} onReadingPatch={patch => readingList.save(p, patch)} />)}
           </ul>
         </div>
       </main>
@@ -164,7 +196,10 @@ function StudyProgressBadge({ paperId }: { paperId: string }) {
   return <span data-testid="lib-study-progress" className={`${CHIP} ${TONE.busy}`}>공부 생성 중 {progress.percent}%</span>;
 }
 
-function PaperRow({ paper: p, citeKey, progress, watch }: { paper: PaperSummaryDto; citeKey?: string; progress?: JobProgress; watch(jobId: string, paperId: string): void }) {
+function PaperRow({ paper: p, citeKey, progress, watch, readingPending, onReadingPatch }: {
+  paper: PaperSummaryDto; citeKey?: string; progress?: JobProgress; watch(jobId: string, paperId: string): void;
+  readingPending: boolean; onReadingPatch(patch: ReadingListPatch): Promise<boolean>;
+}) {
   const qc = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const [rowError, setRowError] = useState<string | null>(null);
@@ -216,6 +251,7 @@ function PaperRow({ paper: p, citeKey, progress, watch }: { paper: PaperSummaryD
           {p.source === 'upload' && <UploadPaperTitle id={p.id} title={p.title} />}
           {meta && <div className="text-sl-label text-sl-meta">{meta}</div>}
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <span className="text-sl-label text-sl-muted">수집·색인</span>
             <span className={`${CHIP} ${TONE[status.tone]}`} data-testid="paper-status" title={aiBlocked ?? undefined}>
               {status.label}
             </span>
@@ -250,6 +286,7 @@ function PaperRow({ paper: p, citeKey, progress, watch }: { paper: PaperSummaryD
           )}
         </div>
       </div>
+      <PaperReadingControls paper={p} pending={readingPending} onPatch={onReadingPatch} />
       {steps.length > 0 && (
         <ol className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-sl-label text-sl-muted" data-testid="job-steps">
           {steps.map((s) => (
