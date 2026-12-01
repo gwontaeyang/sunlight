@@ -114,14 +114,13 @@ export function ReaderPage({ paperId }: { paperId: string }) {
     <UploadedPaperContext.Provider value={pdfOnly}>
     <div
       className="sl-reader grid h-full bg-sl-surface text-sl-ink"
-      style={{ gridTemplateColumns: 'var(--spacing-sl-rail) auto minmax(0, 1fr) auto var(--spacing-sl-rail)', gridTemplateRows: progress ? 'calc(var(--spacing-sl-bar) + 1.5rem) minmax(0, 1fr)' : 'var(--spacing-sl-bar) minmax(0, 1fr)' }}
+      style={{ gridTemplateColumns: 'var(--spacing-sl-rail) auto minmax(0, 1fr) auto var(--spacing-sl-rail)', gridTemplateRows: 'var(--spacing-sl-bar) minmax(0, 1fr)' }}
       data-testid="rd-reader"
       data-theme-choice={theme}
       data-paper-tone={theme === 'dark' ? tone : 'original'}
     >
       <LeftRail />
-      <header className="col-span-3 col-start-2 row-start-1 grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-3 border-b border-sl-line bg-sl-surface px-4 text-sl-ui whitespace-nowrap"
-        style={progress ? { gridTemplateRows: 'var(--spacing-sl-bar) 1.5rem' } : undefined}>
+      <header className="col-span-3 col-start-2 row-start-1 grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-3 border-b border-sl-line bg-sl-surface px-4 text-sl-ui whitespace-nowrap">
         <div className="flex min-w-0 items-center gap-2">
           <Link href="/" className="shrink-0 text-sl-muted hover:text-sl-ink">
             ← Library
@@ -137,6 +136,19 @@ export function ReaderPage({ paperId }: { paperId: string }) {
             >
               공부
             </button>
+          )}
+          {progress && (
+            <div className="flex shrink-0 items-center gap-2 text-sl-accent" data-testid="rd-study-progress-inline">
+              <i className="size-1.5 animate-pulse rounded-full bg-sl-accent" aria-hidden="true" />
+              <span className="text-sl-label font-medium" data-testid="rd-study-progress-text" id="study-progress-label">
+                단계별 공부 {progress.completed}/7 · {progress.percent}%
+              </span>
+              <div data-testid="rd-study-progress" role="progressbar" aria-labelledby="study-progress-label"
+                aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}
+                className="h-1.5 w-20 overflow-hidden rounded-full bg-sl-subtle">
+                <div className="h-full bg-sl-accent transition-[width] duration-300" style={{ width: `${progress.percent}%` }} />
+              </div>
+            </div>
           )}
         </div>
         <div className="flex items-center gap-0.5" data-testid="rd-bar-center">
@@ -193,18 +205,6 @@ export function ReaderPage({ paperId }: { paperId: string }) {
             </div>
           )}
         </div>
-        {progress && (
-          <div className="col-span-3 row-start-2 flex items-center gap-3 self-stretch text-sl-label text-sl-muted">
-            <span data-testid="rd-study-progress-text" id="study-progress-label">
-              단계별 공부 {progress.completed}/7 · {progress.percent}%
-            </span>
-            <div data-testid="rd-study-progress" role="progressbar" aria-labelledby="study-progress-label"
-              aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent}
-              className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-sl-subtle">
-              <div className="h-full bg-sl-accent" style={{ width: `${progress.percent}%` }} />
-            </div>
-          </div>
-        )}
       </header>
       {outlineDocked && (
         <aside id="rd-outline-region" className="col-start-2 row-start-2 flex min-h-0 w-sl-outline flex-col border-r border-sl-line bg-sl-surface" data-testid="rd-outline-column">
