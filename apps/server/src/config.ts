@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { DEFAULT_CONCURRENCY } from '@study-paper/shared/contracts/tasks';
-import { configFilePath, DEFAULT_PORT, DEFAULT_WEB_PORT, resolveApiPort, resolveDataDir, resolveWebPort } from './security/runtimePaths';
+import { configFilePath, DEFAULT_PORT, DEFAULT_WEB_PORT, resolveApiPortSetting, resolveDataDir, resolveWebPort } from './security/runtimePaths';
 import { assertStartupPaths } from './security/startupPaths';
 import { networkMaxRequests, networkMode, type NetworkMode } from './security/network';
 
@@ -30,6 +30,8 @@ export interface AppConfig {
   env: SpEnv;
   host: typeof HOST;
   port: number;
+  /** Explicit env/config ports must never move on a bind error. */
+  portExplicit: boolean;
   /** Vite dev server port (dev mode allow-list only). */
   webPort: number;
   dataDir: string;
@@ -80,10 +82,12 @@ export function loadConfig(env: Env = process.env, userLauncher = false, require
   if (!['dev', 'prod', 'test'].includes(spEnv)) throw new Error(`SP_ENV must be dev|prod|test, got ${spEnv}`);
   const llm = env.SP_LLM ?? 'cli';
   if (llm !== 'cli' && llm !== 'mock') throw new Error(`SP_LLM must be cli|mock, got ${llm}`);
+  const api = resolveApiPortSetting(env);
   return {
     env: spEnv,
     host: HOST,
-    port: resolveApiPort(env),
+    port: api.port,
+    portExplicit: api.explicit,
     webPort: resolveWebPort(env),
     dataDir: resolveDataDir(env),
     configPath,

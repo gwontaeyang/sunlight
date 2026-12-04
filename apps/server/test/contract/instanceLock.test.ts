@@ -106,6 +106,8 @@ describe('instance lock (real processes)', () => {
     const b = start(envFor(root, 'b', port, 'dev')); // other data dir, same port → EADDRINUSE
     expect(await b.exit).toBe(1);
     expect(b.output()).toContain('EADDRINUSE');
+    expect(b.output()).toContain(`port ${port} is already in use; free it or set SP_PORT to another port`);
+    expect(existsSync(join(root, 'b', 'run', 'server.pid'))).toBe(false);
     expect(readFileSync(tokenFile, 'utf8')).toBe(token);
     expect(existsSync(join(root, 'b', 'run', 'instance.lock'))).toBe(false); // the loser released its own lock
 

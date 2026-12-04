@@ -38,6 +38,7 @@ export function tokenFilePath(port: number, env: Env = process.env): string {
 }
 
 export const DEFAULT_PORT = 4310;
+export const FALLBACK_PORT_COUNT = 20;
 export const DEFAULT_WEB_PORT = 5173;
 
 /** SP_CONFIG_PATH, else ${XDG_CONFIG_HOME:-~/.config}/study_paper/config.json (PLAN 2.1). */
@@ -55,9 +56,9 @@ function portFrom(value: unknown, source: string): number | undefined {
 }
 
 /** Backend port: SP_PORT, else `port` of the config file, else 4310. The one rule for server AND Vite. */
-export function resolveApiPort(env: Env = process.env): number {
+export function resolveApiPortSetting(env: Env = process.env): { port: number; explicit: boolean } {
   const fromEnv = portFrom(env.SP_PORT, 'SP_PORT');
-  if (fromEnv !== undefined) return fromEnv;
+  if (fromEnv !== undefined) return { port: fromEnv, explicit: true };
   const file = configFilePath(env);
   if (existsSync(file)) {
     let parsed: unknown;
@@ -67,9 +68,13 @@ export function resolveApiPort(env: Env = process.env): number {
       throw new Error(`invalid config file ${file}: ${(e as Error).message}`);
     }
     const fromFile = portFrom((parsed as { port?: unknown } | null)?.port, `port in ${file}`);
-    if (fromFile !== undefined) return fromFile;
+    if (fromFile !== undefined) return { port: fromFile, explicit: true };
   }
-  return DEFAULT_PORT;
+  return { port: DEFAULT_PORT, explicit: false };
+}
+
+export function resolveApiPort(env: Env = process.env): number {
+  return resolveApiPortSetting(env).port;
 }
 
 /** Vite dev port: SP_WEB_PORT, else 5173. */

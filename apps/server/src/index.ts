@@ -6,8 +6,10 @@ import { CredentialStore } from './byok/credentials';
 // Startup order: data-dir lock → DB open → backup + migrate → startup recovery → listen → token/pid files.
 // Shutdown order: lifecycle.ts.
 import { realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { serve } from '@hono/node-server';
+import { createAdaptorServer, type HttpBindings, type Http2Bindings } from '@hono/node-server';
 import { createApp } from './app';
+import { bindApiPort } from './listen';
+import { publishDevEndpoint, removeDevEndpoint } from './security/devEndpoint';
 import { loadConfig } from './config';
 import { openSqlite, toDrizzle } from './db/client';
 import { MigrationError, migrateWithBackup } from './db/migrate';
@@ -86,7 +88,15 @@ export async function startServer(userLauncher = false) {
   // that fails to bind must not replace the token file of the server that already runs on this port.
   let tokenFile: string | null = null;
   let pidFileWritten = false;
+  let devEndpointWritten = false;
+  const removeOwnDevEndpoint = () => {
+    if (devEndpointWritten) {
+      removeDevEndpoint(config.dataDir);
+      devEndpointWritten = false;
+    }
+  };
   const removeOwnFiles = () => {
+    removeOwnDevEndpoint();
     if (tokenFile) removeRuntimeTokenFile(tokenFile, token);
     if (pidFileWritten) rmSync(paths.pidFile, { force: true });
   };
@@ -100,8 +110,25 @@ export async function startServer(userLauncher = false) {
   const deps: AppDeps = { backends, config, paths, sqlite, db, getToken: () => token, llm, ...createRunTask({ db, paths, adapter: llm, backends, lifecycle, concurrency: config.concurrency }), lifecycle, shutdown: lifecycle.signal };
   // After startup recovery: hourly removal of expired run results (resultRetention.ts); stops with the lifecycle.
   startResultSweep({ sqlite, lifecycle });
-  const app = createApp(deps);
-  const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
+  // Listen before creating the Host/Origin allow-lists: they must contain the bound port.
+  let handleRequest: (req: Request, env: HttpBindings | Http2Bindings) => Response | Promise<Response> =
+    () => new Response('starting', { status: 503 });
+  const server = createAdaptorServer({
+    hostname: config.host,
+    fetch: (req, env) => handleRequest(req, env),
+  });
+  const fail = (e: Error): never => {
+    console.error('[study_paper] server error:', e.message);
+    removeOwnFiles();
+    server.close();
+    closeDb();
+    lock.release();
+    process.exit(1);
+  };
+  const requestedPort = config.port;
+  try {
+    config.port = await bindApiPort(server, config);
+    handleRequest = createApp(deps).fetch;
     if (config.env === 'dev') tokenFile = writeRuntimeTokenFile(config.port, token);
     // A new file renamed into place: an existing server.pid (a crashed server's) is replaced, never written into.
     const pidTmp = `${paths.pidFile}.${process.pid}.tmp`;
@@ -109,15 +136,17 @@ export async function startServer(userLauncher = false) {
     writeFileSync(pidTmp, String(process.pid), { mode: 0o600, flag: 'wx' });
     renameSync(pidTmp, paths.pidFile);
     pidFileWritten = true;
-    log(`listening on http://${config.host}:${info.port} (env=${config.env}, llm=${config.llmMode}, network=${config.network}, data=${config.dataDir})`);
-  });
-  server.on('error', (e) => {
-    console.error('[study_paper] server error:', e.message);
-    removeOwnFiles();
-    closeDb();
-    lock.release();
-    process.exit(1);
-  });
+    if (config.env === 'dev' && !config.portExplicit) {
+      publishDevEndpoint(config.dataDir, config.port, lock.info);
+      devEndpointWritten = true;
+    }
+    const url = `http://${config.host}:${config.port}`;
+    if (config.port !== requestedPort) log(`port ${requestedPort} busy — using ${url}/`);
+    log(`listening on ${url} (env=${config.env}, llm=${config.llmMode}, network=${config.network}, data=${config.dataDir})`);
+  } catch (e) {
+    fail(e as Error);
+  }
+  server.on('error', fail);
 
   let stopping = false;
   const finish = (code: number) => {
@@ -136,6 +165,7 @@ export async function startServer(userLauncher = false) {
     stopping = true;
     log(`${signal}: shutting down`);
     lifecycle.begin(); // 1. refuse new work
+    removeOwnDevEndpoint(); // Vite must stop proxying here before the port can change owners.
     let closed = false;
     server.close(() => (closed = true)); // 2. no new connections; open SSE streams still receive their terminal event
     const reports = await lifecycle.drain(SHUTDOWN_DEADLINE_MS); // 3. children gone + terminal rows written
@@ -154,6 +184,7 @@ export async function startServer(userLauncher = false) {
   // handler simply never fires (registering it does not throw), so the shutdown path still works through SIGINT.
   process.on('SIGINT', () => void stop('SIGINT'));
   process.on('SIGTERM', () => void stop('SIGTERM'));
+  return config.port;
 }
 
 /** Run as the program (npm start, dev, the runbook), not imported (start-user.ts): compared by real path, so a start

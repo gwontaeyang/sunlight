@@ -1,31 +1,44 @@
 // Vite dev/build config with the PLAN 3 dev security settings. Owner: supervisor.
 // dev: 127.0.0.1:<SP_WEB_PORT> only, Host allow-list (Vite allowedHosts + exact host:port check below),
-// cors off, /api proxied to 127.0.0.1:<SP_PORT>, per-request token injection from the runtime token file.
-import { existsSync, readFileSync } from 'node:fs';
+// cors off, /api and the HTML token use the port of the same local backend.
+import { readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, type HttpProxy, type Plugin } from 'vite';
 import { assertStartupPaths } from '../server/src/security/startupPaths';
-import { DEFAULT_PORT, DEFAULT_WEB_PORT, resolveApiPort, resolveWebPort, tokenFilePath } from '../server/src/security/runtimePaths';
+import { activeDevPort } from '../server/src/security/devEndpoint';
+import { DEFAULT_PORT, DEFAULT_WEB_PORT, resolveApiPortSetting, resolveDataDir, resolveWebPort, tokenFilePath } from '../server/src/security/runtimePaths';
 
 function readToken(API_PORT: number): string {
   const file = tokenFilePath(API_PORT);
-  if (!existsSync(file)) {
+  try {
+    return readFileSync(file, 'utf8').trim();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     console.warn(`[sp-dev-security] token file ${file} not found — is the server (SP_PORT=${API_PORT}) running?`);
     return '';
   }
-  return readFileSync(file, 'utf8').trim();
 }
 
 /** Exact Host check on every dev response (HTML, modules, /api proxy) and no-store for token-bearing HTML. */
-function spDevSecurity(API_PORT: number, WEB_PORT: number): Plugin {
+export function spDevSecurity(backend: { port: number; explicit: boolean }, WEB_PORT: number): Plugin {
+  let proxy: HttpProxy.ProxyServer;
+  const apiPort = () => backend.explicit ? backend.port : activeDevPort(resolveDataDir(), backend.port);
   const ALLOWED_HOST_HEADERS = new Set([`127.0.0.1:${WEB_PORT}`, `localhost:${WEB_PORT}`]);
   const ALLOWED_ORIGINS = new Set([`http://127.0.0.1:${WEB_PORT}`, `http://localhost:${WEB_PORT}`]);
   return {
     name: 'sp-dev-security',
     apply: 'serve',
+    config: () => ({
+      server: {
+        proxy: { '/api': {
+          target: `http://127.0.0.1:${backend.port}`, changeOrigin: true,
+          configure(instance) { proxy = instance; },
+        } },
+      },
+    }),
     configureServer(server) {
       // WebSocket upgrades (HMR) do not pass through the middlewares: apply the same exact Host rule and an
       // Origin allow-list before Vite's own handler runs. Vite alone accepts a valid HMR token from any Origin.
@@ -49,37 +62,50 @@ function spDevSecurity(API_PORT: number, WEB_PORT: number): Plugin {
           if (String(res.getHeader('content-type') ?? '').includes('text/html')) res.setHeader('Cache-Control', 'no-store');
           return writeHead(...a);
         }) as typeof res.writeHead;
+        // The two dev processes can start in either order; the backend can restart on a different port.
+        if (!backend.explicit && req.url?.startsWith('/api')) {
+          const port = apiPort();
+          if (port === null) {
+            res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end('Sunlight backend is not ready. Refresh after it prints its listening URL.');
+          } else {
+            proxy.web(req, res, { target: `http://127.0.0.1:${port}` });
+          }
+          return;
+        }
         next();
       });
     },
     transformIndexHtml: {
       order: 'pre',
-      handler: (html) => ({
-        html,
-        tags: [
-          { tag: 'meta', attrs: { name: 'sp-token', content: readToken(API_PORT) }, injectTo: 'head-prepend' },
-          // SP_E2E=1 (Playwright only): expose the web app's test hooks.
-          ...(process.env.SP_E2E === '1' ? [{ tag: 'meta', attrs: { name: 'sp-e2e', content: '1' }, injectTo: 'head-prepend' as const }] : []),
-        ],
-      }),
+      handler: (html) => {
+        const port = apiPort();
+        return {
+          html,
+          tags: [
+            { tag: 'meta', attrs: { name: 'sp-token', content: port === null ? '' : readToken(port) }, injectTo: 'head-prepend' },
+            // SP_E2E=1 (Playwright only): expose the web app's test hooks.
+            ...(process.env.SP_E2E === '1' ? [{ tag: 'meta', attrs: { name: 'sp-e2e', content: '1' }, injectTo: 'head-prepend' as const }] : []),
+          ],
+        };
+      },
     },
   };
 }
 
 export default defineConfig(({ command }) => {
   if (command === 'serve') assertStartupPaths();
-  const API_PORT = command === 'serve' ? resolveApiPort() : DEFAULT_PORT;
+  const backend = command === 'serve' ? resolveApiPortSetting() : { port: DEFAULT_PORT, explicit: false };
   const WEB_PORT = command === 'serve' ? resolveWebPort() : DEFAULT_WEB_PORT;
   return {
     root: import.meta.dirname,
-    plugins: [spDevSecurity(API_PORT, WEB_PORT), react(), tailwindcss()],
+    plugins: [spDevSecurity(backend, WEB_PORT), react(), tailwindcss()],
     server: {
       host: '127.0.0.1',
       port: WEB_PORT,
       strictPort: true,
       allowedHosts: ['127.0.0.1', 'localhost'],
       cors: false,
-      proxy: { '/api': { target: `http://127.0.0.1:${API_PORT}`, changeOrigin: true } },
     },
     preview: { host: '127.0.0.1', strictPort: true },
     // assetsInlineLimit 0: never inline fonts/images as data: URIs (the prod CSP allows fonts from 'self' only).
