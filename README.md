@@ -10,7 +10,7 @@ Sunlight is a paper reader that runs on your computer. When you get stuck on a p
 
 ## Quick start
 
-On Linux x64 with glibc, use the exact Node.js version in [.nvmrc](.nvmrc) with npm 10. If you use nvm, run `nvm install && nvm use` from the Sunlight folder. Then start the app:
+On Linux x64 with glibc, use Node.js 22 (22.13 or newer) or 24 — an even-numbered LTS release — with npm 10 or newer. [.nvmrc](.nvmrc) pins the recommended release, so with nvm you can run `nvm install && nvm use` from the Sunlight folder. Then start the app:
 
 ```sh
 ./start.sh
@@ -28,7 +28,7 @@ npm run start:user -- --user-data
 
 Open the library and paste in an arXiv ID, or drop one or more local PDFs beside the import box. Each file can be up to 50 MiB. Sunlight imports them in order and shows which files were saved, which were duplicates, and which failed. Once the paper is there, you can read, highlight, and take notes before setting up AI. Press **Ctrl+C** in the terminal when you're done. [Open Sunlight](http://127.0.0.1:4310/)
 
-If the default port is busy, run `SP_PORT=4595 npm run start:user -- --user-data` and open the alternate address. [Open port 4595](http://127.0.0.1:4595/)
+If port 4310 is busy, Sunlight picks the next free port and prints its address — open the one it prints. To pin a specific port instead, set `SP_PORT=4595` before starting (an explicit port is never moved; if it is busy, Sunlight says so and stops).
 
 Use **RIS 가져오기** in the library to import a UTF-8 `.ris` bibliography. Each entry shows whether it was saved, already present, or skipped. You can stop the remaining entries and keep those already saved. RIS records store bibliographic details locally. To read a PDF from arXiv, import its ID separately.
 
@@ -36,7 +36,7 @@ Use **RIS 가져오기** in the library to import a UTF-8 `.ris` bibliography. E
 
 Native Windows support is new — **community testing is welcome, and it is not yet broadly verified on Windows.** If something misbehaves, the Linux steps also work inside WSL (below).
 
-Install the [Node.js Windows installer](https://nodejs.org/en/download/archive) (`.msi`) for the exact version in [.nvmrc](.nvmrc). Clone the repository with [Git for Windows](https://git-scm.com/download/win) or download and extract the ZIP. From the Sunlight folder, run this in **PowerShell**:
+Install the [Node.js Windows installer](https://nodejs.org/en/download/) (`.msi`) for Node.js 22 or 24 (the version in [.nvmrc](.nvmrc) is the recommended one). Clone the repository with [Git for Windows](https://git-scm.com/download/win) or download and extract the ZIP. From the Sunlight folder, run this in **PowerShell**:
 
 ```powershell
 .\start.ps1
@@ -123,7 +123,7 @@ Open **설정** (Settings) from the library or reader to choose how Sunlight rea
 2. **Save your key.** Paste your `sk-ant-api03-…` key into the field and click **키 저장**. It is stored only on this computer, and the screen then shows **등록됨 · ••••••••**. Click **키 확인** to confirm model access — that check generates no answer — or **키 삭제** to remove the key.
 3. **Set a monthly cap.** Enter a USD amount under **API 월 상한** and click **상한 저장** ($20 is suggested). You must save a cap before the first API question.
 
-**이번 달 사용량** shows subscription tokens, API spending, and amounts held for unfinished requests; a dropped connection can leave a hold. Sunlight also keeps the full reservation if the API response does not confirm both standard pricing and global inference. The cap and these estimates cover this installation only — check your Anthropic account for actual charges. We tested the SDK with a simulated provider; live authentication and billing are unverified.
+**이번 달 사용량** shows subscription tokens, API spending, and amounts held for unfinished requests; a dropped connection can leave a hold. If a response reports a pricing tier or region other than the standard global pricing Sunlight requests, it rejects the response; a response that simply omits those fields is settled at the standard global rate. The cap and these estimates cover this installation only — check your Anthropic account for actual charges. We tested the SDK with a simulated provider; live authentication and billing are unverified.
 
 ## Data and privacy
 
