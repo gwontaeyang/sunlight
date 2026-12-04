@@ -53,6 +53,15 @@ export function importRisRecord(deps: AppDeps, r: RisRecord): ApiResponse<'paper
     const found = strong[0] ?? byTitle[0];
     if (found) {
       if (found.deletingAt !== null) conflict('ris_deleting', '이 서지 항목을 삭제하는 중입니다. 잠시 뒤 다시 시도해 주세요.');
+      if (!strong.length && (r.doi || r.arxivId)) {
+        // A matching author corroborates enrichment of an RIS entry. A title alone cannot establish identity.
+        const corroborated = found.source === 'ris' && author && author === firstAuthor(storedAuthors(found.authorsJson));
+        if (!corroborated) {
+          throw new HttpError(409, 'conflict', '같은 제목의 서지정보가 있지만 식별자가 일치하는지 확인할 수 없어 저장을 보류했습니다.', {
+            reason: 'ris_duplicate_candidate', paperId: found.id, doi: r.doi, arxivId: r.arxivId, arxivVersion: r.arxivVersion,
+          });
+        }
+      }
       // Fill missing metadata only on an RIS entry. Never overwrite imported PDF/arXiv metadata.
       if (found.source === 'ris') {
         const patch: Partial<typeof papers.$inferInsert> = {};

@@ -40,6 +40,20 @@ it('stores records one at a time, keeps both local and server row failures and c
   expect(client.getQueryState(qk.papers)?.isInvalidated).toBe(true);
 });
 
+it('shows the DOI of an unconfirmed title match and does not label it as imported', async () => {
+  const doi = '10.1234/second';
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ error: {
+    code: 'conflict', message: '같은 제목의 서지정보가 있습니다.',
+    details: { reason: 'ris_duplicate_candidate', paperId: 'existing', doi, arxivId: null, arxivVersion: null },
+  } }, { status: 409 })));
+  mount();
+  select(new File(['TY  - JOUR\nTI  - Editorial\nDO  - ' + doi + '\nER  -'], 'entries.ris'));
+  await waitFor(() => expect(states()).toEqual(['failed']));
+  const row = screen.getByTestId('lib-ris-row');
+  expect(row.textContent).toContain(doi);
+  expect(row.textContent).toContain('식별자를 확인');
+});
+
 it('stops before the next record and keeps a lost in-flight reply distinct from a confirmed cancellation', async () => {
   const fetch = vi.fn().mockResolvedValueOnce(saved(false))
     .mockImplementationOnce((_url: string, { signal }: RequestInit) => new Promise<Response>((_resolve, reject) => {

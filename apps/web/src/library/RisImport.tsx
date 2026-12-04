@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { parseRis, RIS_MAX_BYTES } from '@study-paper/shared/ris';
+import { parseRis, RIS_MAX_BYTES, type RisRecord } from '@study-paper/shared/ris';
 import { ApiError, api } from '../api/client';
 import { qk } from '../api/queryKeys';
 
@@ -13,8 +13,14 @@ const labels: Record<Status, string> = {
 const pageSize = 25;
 const button = 'rounded-sl-control border border-sl-edge px-2.5 py-1 text-sl-ui text-sl-accent hover:bg-sl-subtle disabled:text-sl-meta';
 
-function resultError(error: unknown): Pick<Row, 'status' | 'detail'> {
+function resultError(error: unknown, record: RisRecord): Pick<Row, 'status' | 'detail'> {
   if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+    if (error.status === 409 && typeof error.details === 'object' && error.details && 'reason' in error.details
+        && error.details.reason === 'ris_duplicate_candidate') {
+      const ids = [record.doi && 'DOI ' + record.doi, record.arxivId && 'arXiv ' + record.arxivId +
+        (record.arxivVersion ? 'v' + record.arxivVersion : '')].filter(Boolean).join(' · ');
+      return { status: 'failed', detail: `같은 제목의 항목이 있어 저장을 보류했습니다. 원본 RIS와 서재의 식별자를 확인하세요 (${ids}).` };
+    }
     if (error.details === 'ris_deleting') return { status: 'failed', detail: '서재에서 삭제 중인 항목입니다. 잠시 뒤 다시 시도하세요.' };
     if (error.status === 409) return { status: 'failed', detail: '기존 서지정보와 제목 또는 식별자가 충돌합니다. RIS 항목을 확인하세요.' };
     return { status: 'failed', detail: '서버가 이 항목을 받지 않았습니다. 항목과 연결 상태를 확인하세요.' };
@@ -76,7 +82,7 @@ export function RisImport() {
           const result = await api.call('papers.importRis', { body: entry.record, signal: batch.signal });
           results[index] = { ...row, status: result.existing ? 'duplicate' : 'saved' };
         } catch (error) {
-          results[index] = { ...row, ...resultError(error) };
+          results[index] = { ...row, ...resultError(error, entry.record) };
         }
         publish();
       }

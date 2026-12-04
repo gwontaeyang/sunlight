@@ -44,6 +44,26 @@ describe('local RIS bibliography import', () => {
     s.deps.sqlite.prepare('UPDATE papers SET deletingAt=1 WHERE id=?').run(b.paperId);
     expect((await send({ title: 'Shared paper title', doi: '10.1234/two' })).data.error.details.reason).toBe('ris_deleting');
   });
+  it.each([
+    { source: 'upload', identifier: { doi: '10.1234/separate-editorial' } },
+    { source: 'ris', identifier: { arxivId: '2405.00123', arxivVersion: 2 } },
+  ])('flags an identified record when only its title matches an unidentified $source', async ({ source, identifier }) => {
+    const title = 'Editorial ' + source;
+    const oldId = 'old-' + source;
+    s.deps.sqlite.prepare("INSERT INTO papers(id,source,title,ingestStatus,createdAt,updatedAt) VALUES (?,?,?,'done',1,1)").run(oldId, source, title);
+    const before = paperRow(s.deps, oldId);
+    const incoming = { title, authors: ['Example, R.'], year: 2025, ...identifier };
+    const res = await send(incoming);
+    expect(res.status).toBe(409);
+    expect(res.data.error.details).toMatchObject({ reason: 'ris_duplicate_candidate', paperId: oldId, ...identifier });
+    expect(paperRow(s.deps, oldId)).toEqual(before);
+    expect((await send({ title })).data).toEqual({ paperId: oldId, existing: true });
+    // After disambiguating the source title the original identifiers and metadata can still be imported.
+    const corrected = { ...incoming, title: title + ' – special issue' };
+    const saved = await send(corrected);
+    expect(saved.data.existing).toBe(false);
+    expect(paperRow(s.deps, saved.data.paperId)).toMatchObject({ ...identifier, year: 2025, authorsJson: JSON.stringify(incoming.authors) });
+  });
   it.each(['ID', 'AN'])('keeps a local %s distinct from an unrelated arXiv paper with that number', async tag => {
     const arxivId = freshId();
     const original = await send({ title: 'arXiv paper ' + tag, arxivId });
