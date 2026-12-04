@@ -17,6 +17,7 @@ import { useReaderStore } from '../state/readerStore';
 import { FigureCaptionComparison } from './AuthorSources';
 import { usePanelApi } from './panelApi';
 import { isActive, type RunRequest, type RunStreamState, type useRunStream } from './useRunStream';
+import { isE2e } from '../api/token';
 
 export type RunStreamApi = ReturnType<typeof useRunStream>;
 
@@ -236,7 +237,8 @@ export function LiveMessage({ run, onReopen, plain = false, footer, chatTask = f
           </button>
         )}
       </div>
-      {s.events.length > 0 && (
+      {/* Raw SSE event names are a developer diagnostic, not user-facing: kept in dev and under e2e, hidden in the production build users run. */}
+      {s.events.length > 0 && (import.meta.env.DEV || isE2e()) && (
         <div data-testid="run-events" className="mt-1 truncate text-sl-label text-gray-400" title={s.events.join(' → ')}>
           {s.events.join(' → ')}
         </div>
