@@ -30,7 +30,7 @@ Open the library and paste in an arXiv ID, or drop one or more local PDFs beside
 
 If port 4310 is busy, Sunlight picks the next free port and prints its address — open the one it prints. To pin a specific port instead, set `SP_PORT=4595` before starting (an explicit port is never moved; if it is busy, Sunlight says so and stops).
 
-Use **RIS 가져오기** in the library to import a UTF-8 `.ris` bibliography. Each entry shows whether it was saved, already present, or skipped. You can stop the remaining entries and keep those already saved. RIS records store bibliographic details locally. To read a PDF from arXiv, import its ID separately.
+Use **서지 가져오기** in the library to import a UTF-8 `.ris` or `.bib` (BibTeX, such as a Zotero export) bibliography. Each entry shows whether it was saved, already present, or skipped. You can stop the remaining entries and keep those already saved. These records store bibliographic details locally. To read a PDF from arXiv, import its ID separately.
 
 ### Windows (native)
 
@@ -62,7 +62,7 @@ Follow the Linux quick start inside your **WSL** distribution, then open the pri
 
 ## Read a paper
 
-For a local PDF, Sunlight takes the title from its metadata or filename (you can edit it in the library). Embedded PDF bookmarks become the table of contents; without them, Sunlight looks for headings in the layout, and an image-only scan may have no outline or selectable text. For a PDF without a LaTeX source, quotes stay unverified and equation deep reading is unavailable, and large documents use sampled text for AI context.
+For a local PDF, Sunlight takes the title from its metadata or filename (you can edit it in the library). Embedded PDF bookmarks become the table of contents; without them, Sunlight looks for headings in the layout, and an image-only scan may have no outline or selectable text. For an uploaded PDF, quotes are checked against the text extracted from each page (an image-only scan has none to check), but equation deep reading is unavailable, and large documents use sampled text for AI context.
 
 To mark a page for yourself, open **내 페이지 북마크** in the outline, name the current page and save it. Select the name to return to that page the next time you open the paper.
 
