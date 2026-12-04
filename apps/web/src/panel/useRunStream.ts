@@ -13,7 +13,7 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 import type { ApiBody, ApiParams, CreateThreadRequest, PostMessageRequest } from '@study-paper/shared/contracts/api';
 import { parseConflictDetails } from '@study-paper/shared/contracts/errors';
 import type { RunSseEvent, SseData, SseEvent } from '@study-paper/shared/contracts/sse';
-import type { Effort, LlmErrorCode } from '@study-paper/shared/contracts/tasks';
+import { TASK_SPECS, type Effort, type LlmErrorCode } from '@study-paper/shared/contracts/tasks';
 import { api, ApiError, type ApiClient } from '../api/client';
 import { streamRoute } from '../api/sse';
 
@@ -238,6 +238,20 @@ export interface UseRunStreamOptions {
 // A remounted OverviewPanel sees the pending request ID in overview.get. Keep explicit cancellation intent
 // across those mounts for this browser session. The server remains authoritative about the outcome.
 const pendingCancellations = new WeakMap<ApiClient, Set<string>>();
+const CANCEL_TIMEOUT_MS = 10_000;
+
+/** A background run can outlive the reader. Address its existing ID even if the view closes mid-request. */
+async function cancelAcceptedBackgroundRun(client: ApiClient, runId: string): Promise<void> {
+  const params = { runId };
+  const post = () => client.call('llm.runs.cancel', { params, signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS) });
+  try {
+    await post();
+  } catch {
+    // Losing the reply can mean the first POST already stopped the run. Retry only while it is still active.
+    const run = await client.call('llm.runs.get', { params, signal: AbortSignal.timeout(CANCEL_TIMEOUT_MS) });
+    if (run.status === 'queued' || run.status === 'running') await post();
+  }
+}
 
 export function useRunStream(opts: UseRunStreamOptions = {}) {
   const client = opts.client ?? api;
@@ -274,13 +288,14 @@ export function useRunStream(opts: UseRunStreamOptions = {}) {
       let responseStarted = false;
       // Keep reading until the server supplies a terminal event. A 204 also covers an already finished run.
       let cancelSent = false;
+      let cancelOnDisconnect = true;
       let cancelDeadline: ReturnType<typeof setTimeout> | undefined;
       const cancel = async () => {
         if (gen !== genRef.current || !isActive(stateRef.current)) return;
         const { runId } = stateRef.current;
         if (paperArtifact) {
           intents.add(clientRequestId);
-          cancelDeadline ??= setTimeout(() => ctrl.abort(), 10_000);
+          cancelDeadline ??= setTimeout(() => ctrl.abort(), CANCEL_TIMEOUT_MS);
         } else if (!runId) {
           // Other routes lack attach-only replay. Closing their transport preserves their original disconnect policy.
           ctrl.abort();
@@ -290,7 +305,8 @@ export function useRunStream(opts: UseRunStreamOptions = {}) {
         if (!runId || cancelSent) return;
         cancelSent = true;
         try {
-          await client.call('llm.runs.cancel', { params: { runId }, signal: ctrl.signal });
+          if (!paperArtifact && !cancelOnDisconnect) await cancelAcceptedBackgroundRun(client, runId);
+          else await client.call('llm.runs.cancel', { params: { runId }, signal: ctrl.signal });
         } catch {
           if (!terminalSeen) ctrl.abort(); // Indeterminate POST: reconcile through the original request ID below.
         }
@@ -313,6 +329,7 @@ export function useRunStream(opts: UseRunStreamOptions = {}) {
           signal: ctrl.signal,
           onEvent: (e) => {
             if (gen !== genRef.current || !e.event.startsWith('run.')) return;
+            if (e.event === 'run.accepted') cancelOnDisconnect = TASK_SPECS[e.data.task].cancelOnDisconnect;
             set(applyRunEvent(stateRef.current, e as RunSseEvent));
             if (e.event === 'run.accepted' && stateRef.current.cancelling) void cancel();
             if (e.event === 'run.done' || e.event === 'run.error') {

@@ -204,6 +204,51 @@ describe('useRunStream', () => {
     expect(st().error).toMatchObject({ code: 'cancelled', message: '취소했습니다' });
   });
 
+  it.each(['delivered', 'running', 'cancelled'] as const)(
+    'card cancellation survives reader unmount and reconciles an uncertain reply by run ID (%s)',
+    async outcome => {
+      const runId = 'background-card';
+      const url = '/api/llm/runs/' + runId;
+      let finishFirst!: () => void;
+      const first = new Promise<void>(resolve => { finishFirst = resolve; });
+      let cancels = 0;
+      const server = createFakeServer(async call => {
+        if (call.url === url + '/cancel') {
+          if (++cancels === 1) {
+            await first;
+            if (outcome !== 'delivered') throw new TypeError('lost cancel response');
+          }
+          return { status: 204 };
+        }
+        if (call.url === url) return { status: 200, json: {
+          runId, task: 'summary', status: outcome, errorCode: null, paperId: PAPER, threadId: null,
+          model: 'opus', modelResolved: null, effort: 'medium', acceptedAt: 1, startedAt: 1, finishedAt: outcome === 'cancelled' ? 2 : null,
+        } };
+        return undefined;
+      });
+      const hook = renderHook(() => useRunStream({ client: server.client }));
+      let posted!: Promise<void>;
+      act(() => { posted = hook.result.current.start({ route: 'cards.generate', params: { id: PAPER, kind: 'summary' }, body: {} }); });
+      await waitFor(() => expect(server.streamCount()).toBe(1));
+      await act(async () => server.push(ev.acceptedRun({ task: 'summary', runId })));
+
+      let cancelling!: Promise<void>;
+      act(() => { cancelling = hook.result.current.cancel(); });
+      await waitFor(() => expect(cancels).toBe(1));
+      const cancelSignal = server.fetchFn.mock.calls.find(([path]) => path === url + '/cancel')![1]?.signal;
+      hook.unmount();
+      expect(server.fetchFn.mock.calls[0]![1]?.signal?.aborted).toBe(true); // the SSE reader may detach
+      expect(cancelSignal?.aborted).not.toBe(true);
+      finishFirst();
+      await Promise.all([cancelling, posted]);
+      expect(server.calls.slice(1).map(c => [c.method, c.url])).toEqual([
+        ['POST', url + '/cancel'],
+        ...(outcome === 'delivered' ? [] : [['GET', url]]),
+        ...(outcome === 'running' ? [['POST', url + '/cancel']] : []),
+      ]);
+    },
+  );
+
   it.each([false, true])('interactive cancel never starts another POST when the run is unknown or cancel fails (accepted=%s)', async (accepted) => {
     const server = createFakeServer(c => c.url.endsWith('/cancel')
       ? { status: 501, json: { error: { code: 'not_implemented', message: 'unsupported' } } } : undefined);
