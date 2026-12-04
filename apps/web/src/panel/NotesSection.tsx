@@ -239,6 +239,28 @@ function applyNoteAction(d: Draft | null, a: NoteAction, currentSectionId: strin
   return { ...d, ...(highlightId ? { highlightId } : {}), ...(keepSection ? { sectionId: keepSection } : {}), body: appendBlock(d.body, quoteBlock(a)), focus: next() };
 }
 
+/** Autosave of the unsaved new-note draft, this browser only (협력자 피드백: 미저장 노트 초안 보존).
+ * Kept across reader navigation / reload; restored when the paper reopens; cleared on save or explicit cancel. */
+const draftKey = (paperId: string) => `sl:noteDraft:v1:${paperId}`;
+interface StoredDraft { body: string; highlightId?: string; sectionId?: string }
+function loadDraft(paperId: string): StoredDraft | null {
+  try {
+    const raw = localStorage.getItem(draftKey(paperId));
+    if (!raw) return null;
+    const v = JSON.parse(raw) as StoredDraft;
+    if (v && typeof v.body === 'string' && v.body.trim() !== '') {
+      return { body: v.body, ...(typeof v.highlightId === 'string' ? { highlightId: v.highlightId } : {}), ...(typeof v.sectionId === 'string' ? { sectionId: v.sectionId } : {}) };
+    }
+  } catch { /* private mode, quota or malformed value: no draft to restore */ }
+  return null;
+}
+function saveDraft(paperId: string, d: StoredDraft): void {
+  try { localStorage.setItem(draftKey(paperId), JSON.stringify(d)); } catch { /* best effort */ }
+}
+function clearDraft(paperId: string): void {
+  try { localStorage.removeItem(draftKey(paperId)); } catch { /* best effort */ }
+}
+
 /** The new note draft of the tab: '새 노트' and the reader "note" action open it (HighlightsTab owns one). */
 export function useNoteDraft(paperId: string) {
   const client = usePanelApi();
@@ -258,6 +280,26 @@ export function useNoteDraft(paperId: string) {
   const queued = useRef<{ a: NoteAction; sectionId: string | null }[]>([]);
   const draftRef = useRef(draft);
   draftRef.current = draft;
+
+  // Restore an autosaved draft once per paper (before the "note" action effect below, so a quote appends to it).
+  const restored = useRef(false);
+  useEffect(() => { restored.current = false; }, [paperId]);
+  useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
+    if (draftRef.current) return;
+    const saved = loadDraft(paperId);
+    if (saved) setDraft({ id: next(), ...(saved.highlightId ? { highlightId: saved.highlightId } : {}), ...(saved.sectionId ? { sectionId: saved.sectionId } : {}), initial: '', body: saved.body, focus: next() });
+  }, [paperId]);
+  // Autosave the open draft's written text (debounced). An empty draft clears the stored copy; close()/create() clear it too.
+  const persistTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    if (!draft) return;
+    if (draft.body.trim() === '') { clearDraft(paperId); return; }
+    const { body, highlightId, sectionId } = draft;
+    persistTimer.current = setTimeout(() => saveDraft(paperId, { body, ...(highlightId ? { highlightId } : {}), ...(sectionId ? { sectionId } : {}) }), 400);
+    return () => clearTimeout(persistTimer.current);
+  }, [draft, paperId]);
 
   // Reader action "note" (N): a new note on the action's highlight / section (the selected text quoted).
   useEffect(() => {
@@ -287,6 +329,7 @@ export function useNoteDraft(paperId: string) {
   const close = () => {
     setError(null);
     setDraft(null);
+    clearDraft(paperId);
   };
   const setBody = (body: string) => setDraft((d) => (d ? { ...d, body } : d));
   const create = async () => {
@@ -303,6 +346,7 @@ export function useNoteDraft(paperId: string) {
       // while saving, D-S1-01; the hook keeps the rule itself — pinned by the useNoteDraft test, D-S1-02)
       setDraft((cur) => (cur && cur.id === d.id ? null : cur));
       setSaved((p) => ({ noteId: n.id, tick: (p?.tick ?? 0) + 1 }));
+      clearDraft(paperId);
     } catch {
       setError('노트를 저장하지 못했습니다');
     } finally {

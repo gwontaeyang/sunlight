@@ -42,6 +42,7 @@ afterEach(() => {
   cleanup();
   visible = true;
   watching.clear();
+  localStorage.clear();
 });
 beforeEach(() => {
   resetReader(true);
@@ -394,6 +395,56 @@ describe('notes', () => {
     });
     expect(result.current.draft).toBeNull();
     expect(result.current.saved).toMatchObject({ noteId: 'n2' });
+  });
+
+  it('useNoteDraft: autosaves the unsaved draft and restores it when the paper reopens (협력자 피드백)', async () => {
+    const notes: NoteDto[] = [];
+    const server = createFakeServer(api([], notes));
+    const qc = createAppQueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>
+        <PanelApiContext.Provider value={server.client}>{children}</PanelApiContext.Provider>
+      </QueryClientProvider>
+    );
+    const key = `sl:noteDraft:v1:${PAPER}`;
+    const first = renderHook(() => useNoteDraft(PAPER), { wrapper });
+    act(() => first.result.current.open());
+    act(() => first.result.current.setBody('저장 안 한 초안'));
+    await waitFor(() => expect(localStorage.getItem(key)).toContain('저장 안 한 초안'));
+    // leaving the reader (unmount) must not lose the draft
+    first.unmount();
+    const second = renderHook(() => useNoteDraft(PAPER), { wrapper });
+    await waitFor(() => expect(second.result.current.draft?.body).toBe('저장 안 한 초안'));
+    second.unmount();
+    // an explicit cancel discards it, and a later reopen restores nothing
+    const third = renderHook(() => useNoteDraft(PAPER), { wrapper });
+    await waitFor(() => expect(third.result.current.draft?.body).toBe('저장 안 한 초안'));
+    act(() => third.result.current.close());
+    expect(localStorage.getItem(key)).toBeNull();
+    third.unmount();
+    const fourth = renderHook(() => useNoteDraft(PAPER), { wrapper });
+    await act(async () => {});
+    expect(fourth.result.current.draft).toBeNull();
+  });
+
+  it('useNoteDraft: a successful save clears the autosaved draft (협력자 피드백)', async () => {
+    const notes: NoteDto[] = [];
+    const server = createFakeServer(api([], notes));
+    const qc = createAppQueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>
+        <PanelApiContext.Provider value={server.client}>{children}</PanelApiContext.Provider>
+      </QueryClientProvider>
+    );
+    const key = `sl:noteDraft:v1:${PAPER}`;
+    const { result } = renderHook(() => useNoteDraft(PAPER), { wrapper });
+    act(() => result.current.open());
+    act(() => result.current.setBody('저장될 노트'));
+    await waitFor(() => expect(localStorage.getItem(key)).toContain('저장될 노트'));
+    await act(async () => { await result.current.create(); });
+    expect(result.current.draft).toBeNull();
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(notes.map((n) => n.bodyMd)).toEqual(['저장될 노트']);
   });
 
   // Review D-F1-02: the fixed row above the scroll area holds only '새 노트'; the notes list has its own '노트 n개' header.
