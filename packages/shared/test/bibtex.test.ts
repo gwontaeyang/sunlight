@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignBibtexKeys, serializeBibtex, type BibtexKeyPaper, type BibtexMetadata } from '../src/bibtex';
+import { assignBibtexKeys, BIBTEX_MAX_BYTES, BIBTEX_MAX_RECORDS, parseBibtex, serializeBibtex, type BibtexKeyPaper, type BibtexMetadata } from '../src/bibtex';
 
 const sample = {
   id: 'paper-1', createdAt: 1, title: 'RGB-D Alignment', authors: ['Ana Díaz', 'M. Müller'], year: 2024,
@@ -93,5 +93,69 @@ describe('assignBibtexKeys', () => {
     expect([...assignBibtexKeys(rows).values()]).toEqual(['diaz2024rgb', 'diaz2024rgba', 'diaz2024rgbaa']);
     const titles = [sample, { ...rows[2]!, createdAt: 2 }, { ...rows[1]!, createdAt: 3 }];
     expect([...assignBibtexKeys(titles).values()]).toEqual(['diaz2024rgb', 'diaz2024rgba', 'diaz2024rgbb']);
+  });
+});
+
+describe('parseBibtex', () => {
+  it('reads one entry: braced title, "Last, First and …" authors, year, and a URL-form DOI', () => {
+    const bib = `@article{key2024,
+  title = {{Two {Columns} Approach}},
+  author = {Lee, Ann and Kim, Bo},
+  year = {2024},
+  doi = {https://doi.org/10.1234/Some%28X%29},
+}`;
+    expect(parseBibtex(bib)).toEqual([{ line: 1, title: 'Two Columns Approach', record: {
+      title: 'Two Columns Approach', authors: ['Ann Lee', 'Bo Kim'], year: 2024,
+      doi: '10.1234/some(x)', arxivId: null, arxivVersion: null } }]);
+  });
+
+  it('adopts an arXiv id only with explicit provenance', () => {
+    const one = (body: string) => parseBibtex(`@misc{k,\n${body}\n}`)[0];
+    // eprint + archivePrefix = arXiv, version carried through
+    expect(one('title={T}, eprint={2209.15397v2}, archivePrefix={arXiv}')).toMatchObject({ record: { arxivId: '2209.15397', arxivVersion: 2 } });
+    // an arXiv DOI promotes and keeps the DOI
+    expect(one('title={T}, doi={10.48550/arXiv.2209.15397}')).toMatchObject({ record: { arxivId: '2209.15397', doi: '10.48550/arxiv.2209.15397' } });
+    // an arxiv.org URL is validated by host
+    expect(one('title={T}, url={https://arxiv.org/abs/2209.15397}')).toMatchObject({ record: { arxivId: '2209.15397' } });
+    // a bare eprint without archivePrefix never promotes
+    expect(one('title={T}, eprint={2209.15397}')).toMatchObject({ record: { arxivId: null, arxivVersion: null } });
+    // a non-arXiv URL never promotes
+    expect(one('title={T}, url={https://example.org/abs/2209.15397}')).toMatchObject({ record: { arxivId: null, doi: null } });
+  });
+
+  it('skips @comment/@string/@preamble and records a per-entry error without dropping the rest', () => {
+    const bib = [
+      '@comment{ a free note }',
+      '@string{ acl = "ACL" }',
+      '@preamble{ "\\newcommand{\\x}{y}" }',
+      '@article{a, author = {No Title Person}}',
+      '@article{b, title = {Has Title}, doi = {not a doi}}',
+      '@inproceedings{c, title = {Good}, year = {2020}}',
+    ].join('\n\n');
+    const items = parseBibtex(bib);
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({ error: expect.stringMatching(/title/) });
+    expect(items[1]).toMatchObject({ error: expect.stringMatching(/DOI/) });
+    expect(items[2]).toMatchObject({ record: { title: 'Good', year: 2020, authors: [], doi: null, arxivId: null, arxivVersion: null } });
+  });
+
+  it('accepts a quote-delimited value and keeps a braced group author with "and"', () => {
+    const item = parseBibtex('@misc{k, title = "A Survey", author = {{Barnes and Noble Labs}}}')[0];
+    expect(item).toMatchObject({ record: { title: 'A Survey', authors: ['Barnes and Noble Labs'] } });
+  });
+
+  it('round-trips the local BibTeX export, escapes included', () => {
+    const paper = { title: 'Mapping & Localization', authors: ['Ann Lee', 'Bo Kim'], year: 2023, arxivId: '2301.00003', arxivVersion: 2, doi: '10.1234/xyz' };
+    const [item] = parseBibtex(serializeBibtex(paper, 'lee2023mapping'));
+    expect(item).toMatchObject({ record: {
+      title: 'Mapping & Localization', authors: ['Ann Lee', 'Bo Kim'], year: 2023,
+      arxivId: '2301.00003', arxivVersion: 2, doi: '10.1234/xyz' } });
+  });
+
+  it('enforces the size and record limits and tolerates empty or junk input', () => {
+    expect(parseBibtex('')).toEqual([]);
+    expect(parseBibtex('just prose, no entries here')).toEqual([]);
+    expect(() => parseBibtex('a'.repeat(BIBTEX_MAX_BYTES + 1))).toThrow(/MiB/);
+    expect(() => parseBibtex('@misc{k, title = {X}}\n'.repeat(BIBTEX_MAX_RECORDS + 1))).toThrow(/2,000/);
   });
 });

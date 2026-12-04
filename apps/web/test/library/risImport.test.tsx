@@ -88,7 +88,7 @@ it('rejects non-RIS, oversized, and invalid UTF-8 files before sending records',
   vi.stubGlobal('fetch', fetch);
   mount();
   const picker = vi.spyOn(screen.getByTestId('lib-ris-file'), 'click');
-  fireEvent.click(screen.getByRole('button', { name: 'RIS 가져오기' }));
+  fireEvent.click(screen.getByRole('button', { name: '서지 가져오기' }));
   expect(picker).toHaveBeenCalledOnce();
   select(new File(['a'], 'notes.txt'));
   expect(screen.getByRole('alert').textContent).toContain('.ris');
