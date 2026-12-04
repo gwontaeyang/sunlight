@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync } from 'node:fs';
-import type { RisRecord } from '@study-paper/shared/ris';
+import { parseRis, type RisRecord } from '@study-paper/shared/ris';
 import { startTestServer, type TestServer } from '../helpers/server';
 import { FakeArxivSource, freshId, importAndWait, paperRow, useSource } from '../ingest/helpers';
 import { ingestService } from '../../src/ingest/pipeline';
@@ -43,6 +43,16 @@ describe('local RIS bibliography import', () => {
     expect(s.deps.sqlite.prepare('SELECT count(*) AS n FROM papers WHERE title=?').get('Shared paper title')).toEqual({ n: 2 });
     s.deps.sqlite.prepare('UPDATE papers SET deletingAt=1 WHERE id=?').run(b.paperId);
     expect((await send({ title: 'Shared paper title', doi: '10.1234/two' })).data.error.details.reason).toBe('ris_deleting');
+  });
+  it.each(['ID', 'AN'])('keeps a local %s distinct from an unrelated arXiv paper with that number', async tag => {
+    const arxivId = freshId();
+    const original = await send({ title: 'arXiv paper ' + tag, arxivId });
+    const [item] = parseRis(['TY  - JOUR', 'TI  - Independent work ' + tag, tag + '  - ' + arxivId, 'ER  -'].join('\n'));
+    const added = await send(item!.record!);
+    expect(added.data.existing).toBe(false);
+    expect(added.data.paperId).not.toBe(original.data.paperId);
+    expect(paperRow(s.deps, added.data.paperId)?.arxivId).toBeNull();
+    expect(paperRow(s.deps, original.data.paperId)?.arxivId).toBe(arxivId);
   });
   it('later explicit arXiv import reuses a citation and its pinned version without losing user data', async () => {
     const id = freshId();

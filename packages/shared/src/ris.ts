@@ -24,6 +24,16 @@ export type RisItem = { line: number; title: string } & ({ record: RisRecord; er
 interface Field { tag: string; parts: string[] }
 const accepted = new Set(['TI', 'T1', 'CT', 'AU', 'A1', 'PY', 'Y1', 'DA', 'DO', 'AN', 'UR', 'ID']);
 const firstYear = /^(\d{4})(?:$|[^\d])/;
+
+function risArxivRef(tag: string, value: string, doi: string | null) {
+  const arxivDoiPrefix = '10.48550/arxiv.';
+  if (tag !== 'UR' && doi?.startsWith(arxivDoiPrefix)) return parseArxivInput(doi.slice(arxivDoiPrefix.length));
+  // parseArxivInput validates the arxiv.org host and path. A URL field alone never identifies a bare number.
+  if (/^https?:\/\//i.test(value)) return parseArxivInput(value);
+  if ((tag === 'ID' || tag === 'AN') && /^arxiv:/i.test(value)) return parseArxivInput(value.slice(6).trim());
+  return null;
+}
+
 function metadata(fields: Field[]): RisRecord {
   const values = new Map<string, string[]>();
   for (const { tag, parts } of fields) {
@@ -46,7 +56,7 @@ function metadata(fields: Field[]): RisRecord {
       const doi = canonicalDoi(value);
       if (doi) dois.add(doi);
       else if (tag === 'DO') throw new Error('DO 필드의 DOI 형식을 확인해 주세요.');
-      const ref = parseArxivInput(value) ?? (doi?.startsWith('10.48550/arxiv.') ? parseArxivInput(doi.slice('10.48550/arxiv.'.length)) : null);
+      const ref = risArxivRef(tag, value, doi);
       if (ref) {
         ids.add(ref.id);
         if (ref.version !== undefined) versions.add(ref.version);
