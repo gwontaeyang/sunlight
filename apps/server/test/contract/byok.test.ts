@@ -110,13 +110,31 @@ function response(
 describe('c2 SDK requests and billing', () => {
   it.each([
     ['both missing', {}],
+    ['both null', { service_tier: null, inference_geo: null }],
     ['missing tier', { inference_geo: 'global' }],
     ['null tier', { service_tier: null, inference_geo: 'global' }],
-    ['different tier', { service_tier: 'priority', inference_geo: 'global' }],
     ['missing region', { service_tier: 'standard' }],
     ['null region', { service_tier: 'standard', inference_geo: null }],
+  ] as const)('settles at the requested price when usage omits pricing fields (%s)', async (_case, pricing) => {
+    const f = await fixture(async () => response('end_turn', true, API_MODELS.opus, 'Answer', pricing));
+    const max = worstCharge(API_MODELS.opus);
+    writeSettings(f.sqlite, { 'llm.monthlyLimitMicroUsd': max });
+    const events: LlmEvent[] = [];
+    for await (const event of f.adapter.run(request('requested-price'))) {
+      if (event.type === 'text') expect(monthUsage(f.sqlite)).toMatchObject({ spentMicroUsd: 0, heldMicroUsd: max });
+      events.push(event);
+    }
+    expect(events.map(e => e.type)).toEqual(['started', 'response_started', 'text', 'result']);
+    expect(events.at(-1)).toMatchObject({ type: 'result', text: 'Answer' });
+    expect(f.sqlite.prepare('SELECT status, held, spent FROM api_charges WHERE callId=?').get('requested-price'))
+      .toEqual({ status: 'settled', held: 0, spent: 242 });
+  });
+  it.each([
+    ['different tier', { service_tier: 'priority', inference_geo: 'global' }],
     ['different region', { service_tier: 'standard', inference_geo: 'us' }],
-  ] as const)('retains the full reservation when the reported price is unverifiable (%s)', async (_case, pricing) => {
+    ['different tier, missing region', { service_tier: 'batch' }],
+    ['different region, null tier', { service_tier: null, inference_geo: 'us' }],
+  ] as const)('retains the full reservation when a reported pricing field conflicts (%s)', async (_case, pricing) => {
     const f = await fixture(async () => response('end_turn', true, API_MODELS.opus, 'Answer', pricing));
     writeSettings(f.sqlite, { 'llm.monthlyLimitMicroUsd': worstCharge(API_MODELS.opus) });
     const events = await collect(f.adapter.run(request('unverified-price')));

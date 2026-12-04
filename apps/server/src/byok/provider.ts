@@ -169,9 +169,10 @@ export class ApiProvider {
         if (chunk.type === 'message_start') {
           if (counts || chunk.message.model !== model) throw new ApiFailure('api_error');
           const u = chunk.message.usage;
-          // The local price table covers Global Standard only. Request options alone do not
-          // confirm a response's price. Leave the full reservation held until both fields agree.
-          if (u.service_tier !== 'standard' || u.inference_geo !== 'global') throw new ApiFailure('api_error');
+          // Missing usage fields inherit the explicit standard_only/global request. Block any reported mismatch.
+          const tierOk = u.service_tier == null || u.service_tier === 'standard';
+          const geoOk = u.inference_geo == null || u.inference_geo === 'global';
+          if (!tierOk || !geoOk) throw new ApiFailure('api_error');
           counts = zeroCounts();
           const inputOk = Number.isSafeInteger(u.input_tokens) && u.input_tokens >= 0;
           const cache = u.cache_creation;
