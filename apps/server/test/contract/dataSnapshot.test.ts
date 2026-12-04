@@ -17,6 +17,7 @@ import { migrateWithBackup } from '../../src/db/migrate';
 import { ALL_SEED_PAPERS, SEED_LINKS_PAPER_ID, SEED_M2_PAPER_ID, SEED_PAPER_ID, SEED_UPGRADE_PAPER_ID, seedFixture } from '../../src/dev/seedFixture';
 import { acquireInstanceLock } from '../../src/instanceLock';
 import { dataPaths, ensureDataDirs } from '../../src/paths';
+import { m1MigrationsFolder } from '../helpers/migrations';
 import { makeTestPngBase64 } from '../helpers/png';
 import { REPO_ROOT, runCommand, runProbe, serverEnv, startWithPortRetry, stopProcess, waitFor } from '../helpers/proc';
 import { freePort, startTestServer } from '../helpers/server';
@@ -541,6 +542,9 @@ describe('data-snapshot (I6)', () => {
       ['messages', true, 2],
       ['citations', true, 1],
       ['highlights', true, 1],
+      ['papers', true, 4],
+      ['page_bookmarks', true, 0],
+      ['paper_relations', true, 0],
     ]);
     expect(same.pdf).toMatchObject({ papers: 4, ok: 4 });
     expect(readdirSync(data).sort()).toEqual(readdirSync(TEMPLATE).sort()); // compare leaves the data dir as it was
@@ -557,6 +561,57 @@ describe('data-snapshot (I6)', () => {
     expect(by.threads).toMatchObject({ equal: false, onlyInB: 1, onlyInBIds: ['t-new'] });
     expect(JSON.stringify(diff)).not.toContain('edited'); // ids only, never text
     expect(diff.pdf.missingPaper).toEqual([SEED_LINKS_PAPER_ID]);
+  });
+
+  it.each([
+    ['papers', "DELETE FROM papers WHERE id='ris-only'", 'onlyInAIds', 'ris-only'],
+    ['papers', "UPDATE papers SET doi='10.1234/changed' WHERE id='ris-only'", 'changedIds', 'ris-only'],
+    ['page_bookmarks', 'UPDATE page_bookmarks SET name=? WHERE paperId=? AND page=1', 'changedIds', JSON.stringify([SEED_PAPER_ID, 1])],
+    ['paper_relations', "UPDATE paper_relations SET targetPage=2 WHERE id='relation'", 'changedIds', 'relation'],
+  ] as const)('compare CLI reports a single %s difference (%s) with exit 1', async (table, sql, diff, id) => {
+    const data = freshData();
+    const snap = snapDirNear(data);
+    withDb(data, db => {
+      db.exec("INSERT INTO papers (id, source, title, ingestStatus, createdAt, updatedAt) VALUES ('ris-only','ris','Citation only','done',1,1)");
+      db.prepare('INSERT INTO page_bookmarks (paperId,page,name) VALUES (?,1,?), (?,2,?), (?,1,?)')
+        .run(SEED_PAPER_ID, 'first', SEED_PAPER_ID, 'second', SEED_M2_PAPER_ID, 'another paper');
+      db.prepare(`INSERT INTO paper_relations (id,sourcePaperId,targetPaperId,stance,note,targetPage,createdAt,updatedAt)
+        VALUES ('relation', ?, ?, 'related', 'private note', 1, 1, 1)`).run(SEED_PAPER_ID, SEED_M2_PAPER_ID);
+    });
+    await snapshot({ data, out: snap });
+    withDb(data, db => db.prepare(sql).run(...(table === 'page_bookmarks' ? ['changed', SEED_PAPER_ID] : [])));
+    const out = join(data, '..', 'comparison');
+    const cli = await runProbe(join(REPO_ROOT, 'scripts/data-snapshot.ts'), { HOME: tempDir() },
+      ['compare', '--snapshot', snap, '--data', data, '--out', out]);
+    expect(cli.status, cli.stderr).toBe(1);
+    const result = JSON.parse(readFileSync(join(out, 'compare.json'), 'utf8')) as Awaited<ReturnType<typeof compare>>;
+    expect(result.ok).toBe(false);
+    expect(result.tables.filter(t => !t.equal)).toMatchObject([{ table, [diff]: [id] }]);
+    expect(result.pdf.ok).toBe(result.pdf.papers);
+    expect(JSON.stringify(result)).not.toContain('private note');
+  });
+
+  it('compare skips tables absent from an older snapshot and includes its paper bibliography after upgrade', async () => {
+    const root = tempDir('sp-compare-old-');
+    const data = join(root, 'data');
+    const paths = dataPaths(data);
+    ensureDataDirs(paths);
+    const db = openSqlite(paths.dbFile);
+    try {
+      await migrateWithBackup(db, { backupsDir: paths.backupsDir, migrationsFolder: m1MigrationsFolder(root) });
+      db.exec("INSERT INTO papers (id,source,title,ingestStatus,createdAt,updatedAt) VALUES ('old','arxiv','Legacy','done',1,1)");
+    } finally { db.close(); }
+    const snap = snapDirNear(data);
+    await snapshot({ data, out: snap });
+    const live = openSqlite(paths.dbFile);
+    try {
+      await migrateWithBackup(live, { backupsDir: paths.backupsDir });
+      live.exec("INSERT INTO page_bookmarks (paperId,page,name) VALUES ('old',1,'Created after the snapshot')");
+      live.exec('UPDATE papers SET updatedAt=2');
+    } finally { live.close(); }
+    const result = await compare({ snapshot: snap, data });
+    expect(result.ok).toBe(true);
+    expect(result.tables.map(t => t.table)).toEqual(['threads', 'messages', 'citations', 'highlights', 'papers']);
   });
 
   it('compare PDF check: no pdf files row / files.sha256 changed / file missing / file bytes changed — each reported by paper id only', async () => {
@@ -583,7 +638,7 @@ describe('data-snapshot (I6)', () => {
       fileMissing: [SEED_LINKS_PAPER_ID],
       fileShaDiffers: [SEED_UPGRADE_PAPER_ID],
     });
-    expect(r.tables.every((t) => t.equal)).toBe(true); // the four dumped tables are untouched by these changes
+    expect(r.tables.every((t) => t.equal)).toBe(true); // the compared table columns are untouched by these file changes
   });
 
   it('CLI: exit codes 2 (usage, real path) / 0 / 1, one JSON object on stdout', async () => {

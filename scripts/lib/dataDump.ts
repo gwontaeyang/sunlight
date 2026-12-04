@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import type { Sqlite } from '../../apps/server/src/db/client';
 
-/** The tables whose rows a cutover / rollback must keep (PLAN_M2 3.1 보존 검증, 7절 6 ⑤). */
+/** Conversation and annotation tables compared in full, using the baseline schema. */
 export const DUMP_TABLES = ['threads', 'messages', 'citations', 'highlights'] as const;
 /** At most this many primary keys are listed per difference kind (the counts are always exact). */
 export const DIFF_ID_LIST_MAX = 200;
@@ -124,4 +124,21 @@ export function compareTables(a: Sqlite, b: Sqlite, tables: readonly string[] = 
     const da = dumpTable(a, t);
     return diffDumps(da, dumpTable(b, t, da.columns, da.pk));
   });
+}
+
+/** Also compare the bibliography and manual study records. Exclude transient ingest state and edit timestamps. */
+export function compareSnapshotTables(snapshot: Sqlite, live: Sqlite): TableDiff[] {
+  const diffs = compareTables(snapshot, live);
+  const fields = {
+    papers: ['id', 'title', 'authorsJson', 'year', 'doi', 'arxivId', 'arxivVersion', 'source'],
+    page_bookmarks: ['paperId', 'page', 'name'],
+    paper_relations: ['id', 'sourcePaperId', 'targetPaperId', 'stance', 'note', 'sourcePage', 'targetPage'],
+  };
+  for (const [table, columns] of Object.entries(fields)) {
+    const baseline = dumpTable(snapshot, table, columns);
+    // Bookmarks and relations did not exist before 0006 and 0007. A table missing only on the live side is a loss.
+    if (!baseline.exists && table !== 'papers') continue;
+    diffs.push(diffDumps(baseline, dumpTable(live, table, columns, baseline.pk)));
+  }
+  return diffs;
 }

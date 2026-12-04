@@ -37,7 +37,7 @@ import { DEFAULT_MIGRATIONS_FOLDER, MIGRATIONS_TABLE } from '../../apps/server/s
 import { acquireInstanceLock, InstanceLockError, type InstanceLock } from '../../apps/server/src/instanceLock';
 import { dataPaths } from '../../apps/server/src/paths';
 import { APP_DATA_ENTRIES, findTreeLink } from '../../apps/server/src/security/dataTree';
-import { compareTables, DIFF_ID_LIST_MAX, DUMP_TABLES, type TableDiff } from './dataDump';
+import { compareSnapshotTables, DIFF_ID_LIST_MAX, type TableDiff } from './dataDump';
 import { existingRealpath, realDataDirPrefixOf } from './realDataDir';
 
 export const SNAPSHOT_JSON = 'SNAPSHOT.json';
@@ -798,7 +798,7 @@ export interface CompareResult {
   pdf: PdfCheck;
 }
 
-/** `compare --snapshot <snapDir> --data <dataDir> --out <dir>`: the 4 tables + the snapshot papers' PDFs. */
+/** `compare --snapshot <snapDir> --data <dataDir> --out <dir>`: preserved paper and study data plus the snapshot papers' PDFs. */
 export async function compare(o: { snapshot: string; data: string }, se: SnapshotEnv = {}): Promise<CompareResult> {
   const env = se.env ?? process.env;
   const snap = resolve(o.snapshot);
@@ -822,7 +822,7 @@ export async function compare(o: { snapshot: string; data: string }, se: Snapsho
     await checkpoint();
     return await withLiveDb(paths.dbFile, (live) =>
       withDbCopy(snapDb, async (s) => {
-        const tables = compareTables(s, live, DUMP_TABLES);
+        const tables = compareSnapshotTables(s, live);
         await checkpoint();
         const pdf: PdfCheck = { papers: 0, ok: 0, missingPaper: [], missingFilesRow: [], shaDiffersFromSnapshot: [], fileMissing: [], fileShaDiffers: [] };
         const snapPdfs = s.prepare(`SELECT p.id AS id, f.sha256 AS sha FROM papers p JOIN files f ON f.paperId = p.id AND f.kind = 'pdf' ORDER BY p.id, f.id`).all() as { id: string; sha: string }[];
