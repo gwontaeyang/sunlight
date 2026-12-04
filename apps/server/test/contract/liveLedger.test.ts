@@ -2,9 +2,10 @@
 // Real spawns are counted with the fake CLI (onSpawn); concurrency, crash, STOP and lock cases run in separate
 // processes (test/fixtures/ledger-probe.ts). Order is asserted with the events file, never with wall-clock time.
 // SP_LIVE_LEDGER is set inside each in-process test and removed afterwards (vitestSetup clears the shell's value).
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import fs, { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LlmEvent } from '../../src/llm/adapter';
 import { ClaudeCliAdapter } from '../../src/llm/claudeCli';
 import { allowRateWarning, guardLiveRun, initLiveLedger, rateLimitVerdict, readLiveLedger, readRateWarningApproval, readRateWarnings, stopLiveLedger, unlockLiveLedger, watchLiveRun, type LiveCaps } from '../../src/llm/liveLedger';
@@ -135,6 +136,73 @@ describe('guardLiveRun and the adapter', () => {
 });
 
 describe('stopLiveLedger is idempotent', () => {
+  it.each(['current', 'legacy'] as const)('keeps a failed stop with its %s ledger generation when the path is reused', format => {
+    const caps = { total: 1, perModel: { haiku: 1 } };
+    const dir = join(tempDir(), 'ledger');
+    if (format === 'legacy') {
+      mkdirSync(dir);
+      writeFileSync(join(dir, 'caps.json'), JSON.stringify(caps));
+    }
+    initLiveLedger(dir, caps);
+    const old = dir + '.old';
+    renameSync(dir, old);
+    writeFileSync(dir, 'temporarily unavailable');
+    vi.useFakeTimers();
+    try {
+      expect(() => stopLiveLedger(dir, 'old generation')).toThrow();
+      unlinkSync(dir);
+      initLiveLedger(dir, caps);
+      vi.advanceTimersByTime(2_000);
+      expect(existsSync(join(dir, 'STOP_REQUESTED'))).toBe(false);
+      expect(existsSync(join(dir, 'STOP'))).toBe(false);
+      expect(readLiveLedger(dir, caps)).toMatchObject({ stopped: null, stopRequested: null, used: { total: 0 } });
+      process.env.SP_LIVE_LEDGER = dir;
+      expect(guardLiveRun('haiku', { task: 'chat', runId: 'new-generation' }, noop).ok).toBe(true);
+      // The original directory, if reopened under its archived name, still carries our stop intent.
+      process.env.SP_LIVE_LEDGER = old;
+      expect(guardLiveRun('haiku', { task: 'chat', runId: 'archived' }, noop)).toEqual({ ok: false, reason: 'stopped' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps retry markers on the original directory if it moves just before publication', () => {
+    const caps = { total: 1, perModel: { haiku: 1 } };
+    const dir = ledger(caps);
+    const old = dir + '.old';
+    const rotate = () => { renameSync(dir, old); initLiveLedger(dir, caps); };
+    vi.useFakeTimers();
+    const write = fs.writeFileSync;
+    let rotated = false;
+    try {
+      renameSync(dir, old);
+      expect(() => stopLiveLedger(dir, 'previous budget')).toThrow();
+      renameSync(old, dir);
+      if (process.platform === 'linux' && existsSync('/proc/self/fd')) {
+        vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, opts) => {
+          if (!rotated && typeof file === 'string' && basename(file) === 'STOP_REQUESTED') {
+            rotated = true;
+            rotate(); // the generation was already read; the pending write must still address old
+          }
+          write(file, data, opts);
+        });
+        syncBuiltinESMExports();
+        vi.advanceTimersByTime(1_000);
+        expect(rotated).toBe(true);
+        expect(readFileSync(join(old, 'STOP_REQUESTED'), 'utf8')).toBe('previous budget');
+        expect(readFileSync(join(old, 'STOP'), 'utf8')).toBe('previous budget');
+      } else {
+        rotate();
+        vi.advanceTimersByTime(1_000);
+      }
+      expect(readLiveLedger(dir, caps)).toMatchObject({ stopped: null, stopRequested: null, used: { total: 0 } });
+    } finally {
+      vi.restoreAllMocks();
+      syncBuiltinESMExports();
+      vi.useRealTimers();
+    }
+  });
+
   it('two stops on the same dir: both stopped, one STOP, the first reason kept', () => {
     const dir = ledger({ total: 1, perModel: { haiku: 1 } });
     expect(stopLiveLedger(dir, 'first')).toEqual({ status: 'stopped' });
@@ -210,6 +278,26 @@ describe('rate-limit warning exception (ALLOW_RATE_WARNING, 결정 26)', () => {
     return seen;
   }
   const stopState = (dir: string) => ({ stop: existsSync(join(dir, 'STOP')), requested: existsSync(join(dir, 'STOP_REQUESTED')), reason: readLiveLedger(dir).stopped });
+
+  it('a late event from an old run cannot use the replacement generation’s warning approval or stop it', async () => {
+    const caps = { total: 1, perModel: { haiku: 1 } };
+    const dir = ledger(caps);
+    process.env.SP_LIVE_LEDGER = dir;
+    async function* events(): AsyncGenerator<LlmEvent> {
+      yield { type: 'rate_limit', rateLimit: rl('allowed') };
+      yield { type: 'rate_limit', rateLimit: rl('allowed_warning') };
+      yield result('allowed');
+    }
+    const oldRun = watchLiveRun(events())[Symbol.asyncIterator]();
+    await oldRun.next();
+    renameSync(dir, dir + '.old');
+    initLiveLedger(dir, caps);
+    approve(dir);
+    await oldRun.next();
+    expect((await oldRun.next()).value).toMatchObject({ type: 'error', code: 'persist_failed' });
+    expect(warnLines(dir)).toEqual([]);
+    expect(stopState(dir)).toEqual({ stop: false, requested: false, reason: null });
+  });
 
   it.each(['rate event', 'result', 'terminal error'])('a failed STOP_REQUESTED write on a %s stops the caller and still blocks the next spawn after I/O recovers', async (trigger) => {
     const caps = { total: 3, perModel: { haiku: 3 } };

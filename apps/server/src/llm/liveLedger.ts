@@ -13,7 +13,7 @@
 // the asynchronous retry only tidies the state up to STOP, it is not what keeps the ledger closed.
 //
 // Directory layout:
-//   caps.json            LiveCaps (initLiveLedger, 'wx')
+//   caps.json            LiveCaps and an immutable generation UUID (initLiveLedger, 'wx')
 //   lock                 {"pid","at","nonce"} — created complete with link(2) from a temp file (never seen empty)
 //   lock.break           second lock, taken (one attempt) to break a stale `lock` of a dead pid
 //   breaks.log           one JSON line per broken stale lock {pid, at, brokenBy}
@@ -32,8 +32,8 @@
 // is never broken automatically: after the wait the call ends `ledger_locked` (no spawn, no reservation) and a person
 // runs `npx tsx scripts/live-ledger.ts unlock <dir>` after checking that no holder exists. Assumption: one ledger
 // directory is used from one host / one PID namespace.
-import { randomBytes } from 'node:crypto';
-import { appendFileSync, closeSync, constants, existsSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { RateLimitInfo } from '@study-paper/shared/contracts/domain';
@@ -49,6 +49,11 @@ export interface LiveCaps {
   /** A model that is not listed has a cap of 0. */
   perModel: Partial<Record<ModelAlias, number>>;
 }
+const LedgerHeaderSchema = LiveCapsSchema.extend({ generation: z.uuid().optional() });
+interface LedgerHeader { caps: LiveCaps; generation: string }
+// I/O can fail after admission but before the stop marker is published. Remember which
+// generation we last observed at the path; never use this cache as permission to write.
+const observedGenerations = new Map<string, string>();
 export type LiveRefusal = 'no_caps' | 'stopped' | 'model_cap' | 'total_cap' | 'ledger_locked';
 export const LEDGER_LOCK_WAIT_MS = 2_000;
 /** Interval of the asynchronous STOP confirmation retries (each one a single attempt without waiting). */
@@ -173,7 +178,7 @@ function readLedgerFile(dir: string, name: string): string {
   }
 }
 
-function loadCaps(dir: string): LiveCaps {
+function loadHeader(dir: string, remember = true): LedgerHeader {
   const raw = readLedgerFile(dir, F.caps);
   let value: unknown;
   try {
@@ -181,17 +186,29 @@ function loadCaps(dir: string): LiveCaps {
   } catch {
     throw new Error(`${F.caps} is not valid JSON`);
   }
-  const parsed = LiveCapsSchema.safeParse(value);
+  const parsed = LedgerHeaderSchema.safeParse(value);
   if (!parsed.success) throw new Error(`${F.caps} has invalid caps`);
-  return parsed.data;
+  const { generation: uuid, ...caps } = parsed.data;
+  let generation = uuid;
+  if (!generation) {
+    // Existing caps-only ledgers keep their identity across rename and repeated init.
+    const st = statSync(dir, { bigint: true });
+    generation = `legacy:${st.dev}:${st.ino}:${st.birthtimeNs}`;
+  }
+  if (remember) observedGenerations.set(resolve(dir), generation);
+  return { caps, generation };
 }
 
-function readCaps(dir: string): LiveCaps | null {
+function readHeader(dir: string): LedgerHeader | null {
   try {
-    return loadCaps(dir);
+    return loadHeader(dir);
   } catch {
     return null;
   }
+}
+
+function observedGeneration(dir: string): string | undefined {
+  return readHeader(dir)?.generation ?? observedGenerations.get(resolve(dir));
 }
 
 /** Creates the first free `<prefix>.<k>` (k = 1..cap) with O_EXCL. */
@@ -223,13 +240,15 @@ export function initLiveLedger(dir: string, caps: LiveCaps): void {
   const parsed = LiveCapsSchema.parse(caps);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, F.caps);
-  const text = JSON.stringify(parsed);
+  const generation = randomUUID();
+  const text = JSON.stringify({ ...parsed, generation });
   try {
     writeFileSync(path, text, { flag: 'wx', mode: 0o600 });
+    observedGenerations.set(resolve(dir), generation);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-    const existing = readCaps(dir);
-    if (!existing || capsKey(existing) !== capsKey(parsed)) throw new Error(`live ledger ${dir} already exists with other caps`);
+    const existing = readHeader(dir);
+    if (!existing || capsKey(existing.caps) !== capsKey(parsed)) throw new Error(`live ledger ${dir} already exists with other caps`);
   }
 }
 
@@ -242,7 +261,6 @@ export function initLiveLedger(dir: string, caps: LiveCaps): void {
 export function guardLiveRun<T>(model: ModelAlias, info: { runId: string; task: TaskId }, spawnFn: () => T, opts: { lockWaitMs?: number; expectedCaps?: LiveCaps } = {}): { ok: true; value: T } | { ok: false; reason: LiveRefusal } {
   const dir = ledgerDir();
   if (!dir) return opts.expectedCaps ? { ok: false, reason: 'no_caps' } : { ok: true, value: spawnFn() };
-  if (failedStops.has(resolve(dir))) return { ok: false, reason: 'stopped' };
   let lock: LockToken | null;
   try {
     lock = acquireLock(dir, opts.lockWaitMs ?? LEDGER_LOCK_WAIT_MS);
@@ -255,9 +273,10 @@ export function guardLiveRun<T>(model: ModelAlias, info: { runId: string; task: 
   }
   if (!lock) return { ok: false, reason: 'ledger_locked' };
   try {
-    const caps = readCaps(dir);
-    if (!caps || (opts.expectedCaps && capsKey(caps) !== capsKey(opts.expectedCaps))) return { ok: false, reason: 'no_caps' };
-    if (existsSync(join(dir, F.stop)) || existsSync(join(dir, F.stopRequested))) return { ok: false, reason: 'stopped' };
+    const ledger = readHeader(dir);
+    if (!ledger || (opts.expectedCaps && capsKey(ledger.caps) !== capsKey(opts.expectedCaps))) return { ok: false, reason: 'no_caps' };
+    if (failedStops.has(ledger.generation) || existsSync(join(dir, F.stop)) || existsSync(join(dir, F.stopRequested))) return { ok: false, reason: 'stopped' };
+    const { caps } = ledger;
     const record = JSON.stringify({ runId: info.runId, task: info.task, model, pid: process.pid, at: Date.now() });
     if (!reserve(dir, model, caps.perModel[model] ?? 0, record)) return { ok: false, reason: 'model_cap' };
     if (!reserve(dir, 'total', caps.total, record)) return { ok: false, reason: 'total_cap' };
@@ -271,8 +290,8 @@ export function guardLiveRun<T>(model: ModelAlias, info: { runId: string; task: 
 // stop
 
 const retries = new Map<string, NodeJS.Timeout>();
-// A disk error cannot withdraw a stop. Keep the first reason for this ledger for the
-// lifetime of the process, including while the directory itself is unreadable.
+// Both maps belong to generations, so a disk error cannot withdraw the first stop or
+// transfer it to another ledger initialized at the same path.
 const failedStops = new Map<string, string>();
 let lifecycleSignal: AbortSignal | undefined;
 
@@ -297,17 +316,34 @@ function writeOnce(path: string, text: string): void {
   }
 }
 
-/** One confirmation attempt: STOP present → true; else take the lock (waitMs), write STOP inside it. */
-function confirmStop(dir: string, reason: string, waitMs: number): boolean {
-  if (existsSync(join(dir, F.stop))) return true;
-  const lock = acquireLock(dir, waitMs);
-  if (!lock) return false;
+// On Linux a procfs directory fd keeps *both* the identity check and the writes on
+// the same inode if a different process rotates the ledger between two syscalls.
+function withStopDirectory<T>(dir: string, action: (target: string) => T): T {
+  if (process.platform !== 'linux' || !existsSync('/proc/self/fd')) return action(dir);
+  const fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY);
   try {
-    writeOnce(join(dir, F.stop), reason);
-    return true;
+    return action(`/proc/self/fd/${fd}`);
   } finally {
-    releaseLock(lock);
+    closeSync(fd);
   }
+}
+
+function publishStop(dir: string, generation: string, reason: string, waitMs: number): 'stopped' | 'stop_pending' | 'replaced' {
+  return withStopDirectory(dir, target => {
+    const sameGeneration = () => loadHeader(target, false).generation === generation;
+    if (!sameGeneration()) return 'replaced';
+    writeOnce(join(target, F.stopRequested), reason);
+    if (existsSync(join(target, F.stop))) return 'stopped';
+    const lock = acquireLock(target, waitMs);
+    if (!lock) return 'stop_pending';
+    try {
+      if (!sameGeneration()) return 'replaced';
+      writeOnce(join(target, F.stop), reason);
+      return 'stopped';
+    } finally {
+      releaseLock(lock);
+    }
+  });
 }
 
 /**
@@ -317,42 +353,44 @@ function confirmStop(dir: string, reason: string, waitMs: number): boolean {
  * 2. STOP ('wx') inside the ledger lock → 'stopped'. An existing STOP (EEXIST) also counts as confirmed (idempotent).
  *    Lock not taken within lockWaitMs → 'stop_pending' and an unref'd retry every STOP_RETRY_MS, each a single
  *    attempt without waiting (lockWaitMs 0; a stale lock of a dead pid is broken within it). The retry ends when STOP
- *    exists (whoever wrote it) or the bound lifecycle aborts; one retry per process and directory.
+ *    exists (whoever wrote it) or the bound lifecycle aborts; one retry per process and ledger generation.
  */
-export function stopLiveLedger(dir: string, reason: string, opts: { lockWaitMs?: number } = {}): { status: 'stopped' | 'stop_pending' } {
+export function stopLiveLedger(dir: string, reason: string, opts: { lockWaitMs?: number; generation?: string } = {}): { status: 'stopped' | 'stop_pending' } {
   dir = resolve(dir);
-  reason = failedStops.get(dir) ?? reason;
+  const generation = opts.generation ?? observedGeneration(dir);
+  if (!generation) throw new Error('cannot identify the live ledger to stop');
+  reason = failedStops.get(generation) ?? reason;
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeOnce(join(dir, F.stopRequested), reason);
-    if (confirmStop(dir, reason, opts.lockWaitMs ?? LEDGER_LOCK_WAIT_MS)) return { status: 'stopped' };
+    const status = publishStop(dir, generation, reason, opts.lockWaitMs ?? LEDGER_LOCK_WAIT_MS);
+    if (status === 'replaced') throw new Error('the live ledger was replaced before stopping');
+    if (status === 'stopped') return { status };
   } catch (error) {
-    failedStops.set(dir, reason);
-    scheduleStopRetry(dir, reason);
+    failedStops.set(generation, reason);
+    scheduleStopRetry(dir, generation, reason);
     throw error;
   }
-  scheduleStopRetry(dir, reason);
+  scheduleStopRetry(dir, generation, reason);
   return { status: 'stop_pending' };
 }
 
-function scheduleStopRetry(dir: string, reason: string): void {
-  if (!retries.has(dir) && !lifecycleSignal?.aborted) {
+function scheduleStopRetry(dir: string, generation: string, reason: string): void {
+  if (!retries.has(generation) && !lifecycleSignal?.aborted) {
     const t = setInterval(() => {
       let done = false;
       try {
-        // An earlier write may have failed before it published the first marker.
-        writeOnce(join(dir, F.stopRequested), reason);
-        done = confirmStop(dir, reason, 0);
+        // An unreadable directory can return later. A different generation is never
+        // ours to stop, even when its cap values and absolute path match the original.
+        done = publishStop(dir, generation, reason, 0) !== 'stop_pending';
       } catch {
         done = false;
       }
       if (done || lifecycleSignal?.aborted) {
         clearInterval(t);
-        retries.delete(dir);
+        retries.delete(generation);
       }
     }, STOP_RETRY_MS);
     t.unref();
-    retries.set(dir, t);
+    retries.set(generation, t);
   }
 }
 
@@ -409,7 +447,7 @@ export function readRateWarningApproval(dir: string): RateWarningApproval | null
  */
 export function allowRateWarning(dir: string, approval: RateWarningApproval): RateWarningApproval {
   const parsed = RateWarningApprovalSchema.parse(approval);
-  if (!readCaps(dir)) throw new Error(`live ledger ${dir} has no caps (initialise it first)`);
+  if (!readHeader(dir)) throw new Error(`live ledger ${dir} has no caps (initialise it first)`);
   try {
     writeFileSync(join(dir, RATE_WARNING_APPROVAL_FILE), JSON.stringify(parsed), { flag: 'wx', mode: 0o600 });
     return parsed;
@@ -470,32 +508,42 @@ export function watchLiveRun(events: AsyncIterable<LlmEvent>, info: { runId?: st
   const dir = ledgerDir();
   if (!dir) return events;
   return (async function* () {
+    // runChild is lazy: its admission and spawn happen when we first consume events below.
+    const generation = observedGeneration(dir);
     let warned = false;
+    let stopFailed = false;
+    const stop = (reason: string) => {
+      if (!generation) throw new Error('cannot identify the generation of this live run');
+      stopLiveLedger(dir, reason, { generation });
+    };
     const onLimit = (r: RateLimitInfo | undefined, source: RateWarningRecord['source']) => {
-      const v = rateLimitVerdict(r, r?.status === RATE_WARNING_STATUS && readRateWarningApproval(dir) !== null);
-      if (v === 'stop') stopLiveLedger(dir, `rate_limit: ${r!.status}`);
+      const approved = r?.status === RATE_WARNING_STATUS && generation !== undefined &&
+        readHeader(dir)?.generation === generation && readRateWarningApproval(dir) !== null;
+      const v = rateLimitVerdict(r, approved);
+      if (v === 'stop') stop(`rate_limit: ${r!.status}`);
       else if (v === 'warning_allowed' && !(source === 'result' && warned)) {
         try {
           recordRateWarning(dir, source, r!, info.runId ?? null);
           warned = true;
         } catch (e) {
           console.error(`[liveLedger] could not record the allowed rate-limit warning (${(e as Error).message}): stopping as without the approval`);
-          stopLiveLedger(dir, `rate_limit: ${r!.status} (the allowed warning could not be recorded)`);
+          stop(`rate_limit: ${r!.status} (the allowed warning could not be recorded)`);
         }
       }
     };
     for await (const ev of events) {
       try {
         if (ev.type === 'rate_limit') onLimit(ev.rateLimit, 'event');
-        else if (ev.type === 'error' && ev.code === 'rate_limited') stopLiveLedger(dir, 'rate_limited');
+        else if (ev.type === 'error' && ev.code === 'rate_limited') stop('rate_limited');
         else if (ev.type === 'result') onLimit(ev.rateLimit, 'result');
       } catch (e) {
+        stopFailed = true;
         console.error(`[liveLedger] could not record the stop: ${(e as Error).message}`);
       }
       // Let a running child finish. Report the stop via its single terminal even if
       // the runner is in another process and cannot see either marker on disk.
       // A refused spawn or model-check error may also be caused by an unrecorded stop.
-      if ((ev.type === 'result' || ev.type === 'error') && failedStops.has(resolve(dir))) {
+      if ((ev.type === 'result' || ev.type === 'error') && (stopFailed || (generation && failedStops.has(generation)))) {
         yield { type: 'error', code: 'persist_failed', message: 'live ledger stop could not be recorded', retryable: false, partialText: ev.type === 'error' ? ev.partialText : '' };
         return;
       }
@@ -539,8 +587,10 @@ export function readLiveLedger(dir: string, expectedCaps?: LiveCaps): {
     else if ((ModelAlias.options as readonly string[]).includes(m[1]!)) perModel[m[1]!] = (perModel[m[1]!] ?? 0) + 1;
   }
   const stopped = readStopMarker(dir, F.stop, entries);
-  const stopRequested = readStopMarker(dir, F.stopRequested, entries) ?? failedStops.get(resolve(dir)) ?? null;
-  const caps = expectedCaps ? loadCaps(dir) : readCaps(dir);
+  const header = expectedCaps ? loadHeader(dir) : readHeader(dir);
+  const generation = header?.generation ?? observedGenerations.get(resolve(dir));
+  const stopRequested = readStopMarker(dir, F.stopRequested, entries) ?? (generation ? failedStops.get(generation) : null) ?? null;
+  const caps = header?.caps ?? null;
   if (expectedCaps && (!caps || capsKey(caps) !== capsKey(expectedCaps))) throw new Error(`${F.caps} differs from the expected live caps`);
   return { caps, used: { total, perModel }, stopped, stopRequested, lock: holderOf(readText(join(dir, F.lock))) };
 }
