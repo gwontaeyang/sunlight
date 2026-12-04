@@ -6,7 +6,7 @@
   "description": "Local single-user AI study reader for robotics papers",
   "license": "MIT",
   "engines": {
-    "node": "22.23.5"
+    "node": ">=22"
   },
   "workspaces": [
     "packages/shared",

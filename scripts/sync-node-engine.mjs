@@ -1,16 +1,16 @@
-// npm needs a literal semver in each manifest, including the root entry of lockfileVersion 3.
+// Keep npm's engine floor in sync with the major of the development recommendation.
 import { readFileSync, writeFileSync } from 'node:fs';
+import { versionMajor } from './lib/nodeVersion.mjs';
 
-const pin = readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').replace(/[\r\n]+$/, '');
-if (!/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(pin)) {
-  throw new Error('Expected an exact Node.js version (major.minor.patch) in .nvmrc.');
-}
+const major = versionMajor(readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8'));
+if (major === undefined) throw new Error('Expected a numeric Node.js release or major in .nvmrc.');
+const engine = `>=${major}`;
 
 for (const name of ['package.json', 'package-lock.json']) {
   const file = new URL('../' + name, import.meta.url);
   const manifest = JSON.parse(readFileSync(file, 'utf8'));
   const root = name === 'package.json' ? manifest : manifest.packages[''];
-  if (root.engines.node === pin) continue;
-  root.engines.node = pin;
+  if (root.engines.node === engine) continue;
+  root.engines.node = engine;
   writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n');
 }

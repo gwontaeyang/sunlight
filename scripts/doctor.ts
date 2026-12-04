@@ -7,14 +7,17 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { resolveClaudeSpawn } from '../apps/server/src/llm/claudeSpawn';
 import { childEnv } from '../apps/server/src/security/subscriptionEnv';
+import { meetsMinimumMajor, versionMajor } from './lib/nodeVersion.mjs';
 
-const REQUIRED_NODE = `v${readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').replace(/[\r\n]+$/, '')}`;
+const recommendedNode = readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').trimEnd().replace(/^v/, '');
+const requiredNodeMajor = versionMajor(recommendedNode);
+if (requiredNodeMajor === undefined) throw new Error('Expected a numeric Node.js release or major in .nvmrc.');
 const REQUIRED_NPM_MAJOR = 10;
 type Check = { name: string; ok: boolean; detail: string };
 const checks: Check[] = [];
 const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
 
-add('node', process.version === REQUIRED_NODE, `${process.version} (required ${REQUIRED_NODE})`);
+add('node', meetsMinimumMajor(process.version, requiredNodeMajor), `found ${process.version}; requires Node ≥${requiredNodeMajor}; recommended v${recommendedNode}`);
 
 function npmVersion(): string | null {
   const ua = process.env.npm_config_user_agent ?? '';
@@ -27,7 +30,7 @@ function npmVersion(): string | null {
   }
 }
 const npmV = npmVersion();
-add('npm', !!npmV && Number(npmV.split('.')[0]) === REQUIRED_NPM_MAJOR, `${npmV ?? 'not found'} (required ${REQUIRED_NPM_MAJOR}.x)`);
+add('npm', !!npmV && meetsMinimumMajor(npmV, REQUIRED_NPM_MAJOR), `${npmV ?? 'not found'} (requires npm ≥${REQUIRED_NPM_MAJOR})`);
 
 const require = createRequire(join(process.cwd(), 'apps/server/package.json'));
 const dir = mkdtempSync(join(tmpdir(), 'sp-doctor-'));
@@ -53,7 +56,7 @@ try {
 // Verified platform. Dependency install scripts are disabled (.npmrc ignore-scripts): native packages must ship
 // a prebuilt binary for the platform, which has only been checked here.
 const platform = `${process.platform}-${process.arch}`;
-add('platform', true, platform === 'linux-x64' ? `${platform} (verified)` : `${platform} — NOT verified: only linux-x64 (glibc) has been tested`);
+add('platform', true, platform === 'linux-x64' ? `${platform} (verified on glibc)` : `${platform} needs verification; native binding checks below run on this machine`);
 for (const mod of ['lightningcss', 'esbuild']) {
   try {
     const m = createRequire(join(process.cwd(), 'package.json'))(mod) as { version?: string };

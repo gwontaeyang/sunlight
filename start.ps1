@@ -13,26 +13,31 @@ Set-Location -LiteralPath $PSScriptRoot
 
 function Say($msg) { Write-Host $msg -ForegroundColor Yellow }
 
-$requiredNode = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '.nvmrc')).TrimEnd([char[]]"`r`n")
-if ($requiredNode -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
-  Say "Expected an exact Node.js version (major.minor.patch) in .nvmrc."
+$recommendedNode = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '.nvmrc')).TrimEnd()
+$release = '^v?(0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){0,2}$'
+$recommendedMatch = [regex]::Match($recommendedNode, $release)
+if (-not $recommendedMatch.Success) {
+  Say "Expected a numeric Node.js release or major in .nvmrc."
   exit 1
 }
+$requiredMajor = [int]$recommendedMatch.Groups[1].Value
+$requirement = "Node.js $requiredMajor or later (recommended v$($recommendedNode.TrimStart('v')))"
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Say "Node.js is not installed. Install Node.js $requiredNode from https://nodejs.org/ (the Windows Installer .msi),"
+  Say "Node.js is not installed. Install $requirement from https://nodejs.org/ (the Windows Installer .msi),"
   Say "then close and reopen PowerShell and run  .\start.ps1  again."
   exit 1
 }
 
 $actualNode = node --version
-if ($LASTEXITCODE -ne 0 -or $actualNode -cne "v$requiredNode") {
-  Say "Sunlight requires Node.js $requiredNode (.nvmrc). Found $actualNode."
-  Say "Install that version and reopen PowerShell."
+$actualMatch = [regex]::Match([string]$actualNode, $release)
+if ($LASTEXITCODE -ne 0 -or -not $actualMatch.Success -or [int]$actualMatch.Groups[1].Value -lt $requiredMajor) {
+  Say "Sunlight requires $requirement. Found $actualNode."
+  Say "Install a supported version and reopen PowerShell."
   exit 1
 }
 
 if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-  Say "'npm' was not found next to Node. Reinstall Node.js $requiredNode so a matching npm comes with it,"
+  Say "'npm' was not found next to Node. Reinstall $requirement so a matching npm comes with it,"
   Say "then run  .\start.ps1  again."
   exit 1
 }

@@ -10,19 +10,22 @@ cd "$(dirname "$0")"
 
 say() { printf '\033[33m%s\033[0m\n' "$*"; }
 
-# Command substitution drops trailing newlines, including those from a CRLF checkout.
-required_node="$(tr '\r' '\n' < .nvmrc)"
-if [[ ! "$required_node" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-  say "Expected an exact Node.js version (major.minor.patch) in .nvmrc."
+# Strip trailing whitespace (including CRLF in Windows checkouts).
+recommended_node="$(sed 's/[[:space:]]*$//' .nvmrc)"
+release='^v?(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){0,2}$'
+if [[ ! "$recommended_node" =~ $release ]]; then
+  say "Expected a numeric Node.js release or major in .nvmrc."
   exit 1
 fi
+required_major="${BASH_REMATCH[1]}"
+requirement="Node.js $required_major or later (recommended v${recommended_node#v})"
 if ! command -v node >/dev/null 2>&1; then
-  say "Install Node.js $required_node. With nvm, run 'nvm install && nvm use' from the Sunlight folder."
+  say "Install $requirement. With nvm, run 'nvm install && nvm use' from the Sunlight folder."
   exit 1
 fi
 actual_node="$(node --version)"
-if [[ "$actual_node" != "v$required_node" ]]; then
-  say "Sunlight requires Node.js $required_node (.nvmrc). Found $actual_node."
+if [[ ! "$actual_node" =~ $release ]] || (( BASH_REMATCH[1] < required_major )); then
+  say "Sunlight requires $requirement. Found $actual_node."
   say "With nvm, run 'nvm install && nvm use' from the Sunlight folder."
   exit 1
 fi
