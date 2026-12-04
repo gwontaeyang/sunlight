@@ -17,7 +17,7 @@ describe('unchecked quote chip: reason text', () => {
     ['quote_too_long', '인용이 너무 김', '인용이 너무 김'],
     ['text_too_long', '논문이 너무 김', '논문이 너무 김'],
     ['work_budget', '작업량 초과', '대조 시간 한도'],
-    ['uploaded_pdf', '업로드 PDF · 대조 제한', '업로드 PDF에서는 인용 원문을 검증하지 않습니다'],
+    ['uploaded_pdf', '원문 대조 미확인', '저장된 위치에서 인용 원문을 확인할 수 없습니다'],
     [undefined, '작업량 초과', '대조 시간 한도'],
   ] as const)('%s → chip "(%s)", tooltip "(%s)"', (reason, chipText, title) => {
     render(<StoredMarkup {...pairStored(`<q>${Q}</q> [[P]]`, [unchecked(reason)])} />);

@@ -71,7 +71,7 @@ export function equationRowsByKey(rows: readonly EquationIndexRow[]): Map<string
 /** The contracts' one equation-number normalization, re-exported for this module's importers; compare with eqNumberKey. */
 export { normalizeEqNumber };
 
-/** null means exact source verification is unavailable for this paper, even if its PDF yielded text. */
+/** An uploaded PDF without extractable text has no passages to check. */
 export type GroundingPages = readonly PageTextLike[] | null;
 
 export function resolveCitations(parsed: ParsedAnswer, pages: GroundingPages, equations: readonly EquationIndexRow[], opts: ResolveOptions = {}): Citation[] {

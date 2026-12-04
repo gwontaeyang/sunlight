@@ -232,7 +232,7 @@ export function SidePanel({ paperId, uploaded = false, textExcerpts = false, ove
               <HighlightsTab paperId={paperId} focusHighlightId={focus?.tab === 'highlights' ? (focus.highlightId ?? null) : null} focusNoteId={focus?.tab === 'highlights' ? (focus.noteId ?? null) : null} focusNonce={focus?.nonce ?? 1} />
             </div>
             <div className={`flex min-h-0 flex-1 flex-col px-4 py-3 ${tab === 'cards' ? '' : 'hidden'}`}>
-              <CardsTab paperId={paperId} uploaded={uploaded} />
+              <CardsTab paperId={paperId} />
             </div>
             <div className={`flex min-h-0 flex-1 flex-col px-4 py-3 ${tab === 'equations' ? '' : 'hidden'}`}>
               {uploaded ? (
@@ -250,7 +250,9 @@ export function SidePanel({ paperId, uploaded = false, textExcerpts = false, ove
             </div>
           </StructureContext.Provider>
           <div data-testid="grounding-notice" className="shrink-0 border-t border-sl-line px-4 py-2.5 text-sl-label text-sl-muted">
-            {uploaded ? <span data-testid="rd-upload-evidence-note">{textExcerpts && '이 크기의 PDF는 추출한 글의 일부만 AI에 전달합니다. '}업로드 PDF에서는 인용 원문을 정확히 대조하지 않습니다. 인용문과 식 번호는 PDF에서 직접 확인하세요.</span> : GROUNDING_NOTICE}
+            <span data-testid={uploaded ? 'rd-upload-evidence-note' : undefined}>
+              {uploaded && textExcerpts && '이 크기의 PDF는 추출한 글의 일부만 AI에 전달합니다. '}{GROUNDING_NOTICE}
+            </span>
           </div>
         </div>
       </div>

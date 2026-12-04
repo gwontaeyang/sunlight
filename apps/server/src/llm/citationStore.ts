@@ -30,15 +30,22 @@ export function ownerPaperId(db: Reader, ownerType: CitationOwnerType, ownerId: 
   return db.select({ paperId: explainBacks.paperId }).from(explainBacks).where(eq(explainBacks.id, ownerId)).get()?.paperId ?? null;
 }
 
-export function groundingPages(db: Reader, paperId: string): GroundingPages {
+function pdfOnlyUpload(db: Reader, paperId: string): boolean {
   const row = db.select({ source: papers.source, structureSource: papers.structureSource }).from(papers).where(eq(papers.id, paperId)).get();
-  if (row && isPdfOnlyUpload(row.source, row.structureSource)) return null;
-  return db.select({ page: pageTexts.page, text: pageTexts.text }).from(pageTexts)
+  return !!row && isPdfOnlyUpload(row.source, row.structureSource);
+}
+
+export function groundingPages(db: Reader, paperId: string): GroundingPages {
+  const pages = db.select({ page: pageTexts.page, text: pageTexts.text }).from(pageTexts)
     .where(eq(pageTexts.paperId, paperId)).orderBy(asc(pageTexts.page)).all();
+  if (!pages.some(p => /\S/u.test(p.text)) && pdfOnlyUpload(db, paperId)) return null;
+  return pages;
 }
 
 /** The numbered equations of a paper as index rows (with ids, LaTeX and section numbers) — what the runs match against. */
 export function equationIndex(db: Reader, paperId: string): EquationIndexRow[] {
+  // A PDF text layer can ground quotes, but it does not supply an indexed LaTeX equation.
+  if (pdfOnlyUpload(db, paperId)) return [];
   return db
     .select({ id: equations.id, number: equations.number, pdfPage: equations.pdfPage, latex: equations.latex, katexOk: equations.katexOk, sectionNumber: sections.number })
     .from(equations)

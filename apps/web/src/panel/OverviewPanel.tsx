@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { OverviewDto } from '@study-paper/shared/contracts/api';
 import type { Citation } from '@study-paper/shared/contracts/domain';
 import { overviewCitations, splitOverview } from '@study-paper/shared/overview';
+import { UPLOAD_EQUATION_NOTICE } from '../markdown/chips';
 import { StoredMarkup, useStoredPair } from '../markdown/renderStored';
 import { useReaderStore } from '../state/readerStore';
 import { AuthorAbstract } from './AuthorSources';
@@ -74,7 +75,7 @@ export function OverviewPanel({ paperId, uploaded, unavailable, abstract }: { pa
       <p className="mb-2 text-sl-muted">읽기 전에 문제와 결과를 짚어 보는 AI 요약입니다.</p>
       <AuthorAbstract text={abstract} />
       {uploaded && <p data-testid="pn-overview-upload" className="mb-2 rounded-sl-control bg-sl-subtle p-2 text-sl-muted">
-        업로드 PDF의 공부 자료는 원문 인용과 식 번호를 검증하지 않습니다. 설명과 수식은 PDF를 함께 보며 확인하세요.
+        {UPLOAD_EQUATION_NOTICE}. 설명과 수식은 PDF를 함께 보며 확인하세요.
       </p>}
       {saved.isError && <p role="alert">요약을 불러오지 못했습니다. <button type="button" className={button} onClick={() => void saved.refetch()}>다시 불러오기</button></p>}
       {saved.isPending && <p role="status">저장된 요약을 확인하고 있습니다.</p>}

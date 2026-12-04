@@ -5,7 +5,7 @@ import type { Citation } from '@study-paper/shared/contracts/domain';
 import { splitStudyPath, studyPathCitations } from '@study-paper/shared/study-path';
 import { usePanelApi } from '../panel/panelApi';
 import { equationById, referenceByOrdinal, useStructure } from '../api/structure';
-import { ExternalLink, StructureContext, StudyPathLinkContext } from '../markdown/chips';
+import { ExternalLink, StructureContext, StudyPathLinkContext, UPLOAD_EQUATION_NOTICE } from '../markdown/chips';
 import { StoredMarkup, useStoredPair } from '../markdown/renderStored';
 import { isActive } from '../panel/useRunStream';
 import { studyPathKey, usePaperStudyRun } from '../study/StudyRunProvider';
@@ -149,7 +149,7 @@ export function StudyPathView({ paper, uploaded = false, open, onClose, canGener
           </header>
 
           {uploaded && <p className="mb-4 rounded-sl-control border border-sl-line bg-sl-subtle p-3 text-sl-ui text-sl-muted" data-testid="rd-upload-study-limit">
-            업로드 PDF의 공부 자료는 원문 인용과 식 번호를 검증하지 않습니다. 설명과 수식은 PDF를 함께 보며 확인하세요.
+            {UPLOAD_EQUATION_NOTICE}. 설명과 수식은 PDF를 함께 보며 확인하세요.
           </p>}
           {saved.isPending && <p role="status">저장한 공부 자료를 불러오는 중입니다.</p>}
           {saved.isError && <p role="alert">공부 자료를 불러오지 못했습니다. <button className={control} onClick={() => void saved.refetch()}>다시 불러오기</button></p>}

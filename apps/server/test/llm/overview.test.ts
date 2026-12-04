@@ -44,14 +44,14 @@ it('attaches by request id, persists grounded results, and keeps the old overvie
   } finally { env.close(); }
 });
 
-it('represents upload quotations as unchecked, clears interrupted reservations, and cascades on paper deletion', async () => {
+it('grounds upload quotations, clears interrupted reservations, and cascades on paper deletion', async () => {
   const env = await makeRunEnv({ adapter: new MockLlmAdapter({ chunkDelayMs: 0 }) });
   const paperId = SEED_PAPER_ID;
   try {
     env.sqlite.prepare("UPDATE papers SET source='upload', structureSource='pdf-inferred' WHERE id=?").run(paperId);
     const stream = await events(env.manager.runTask({ task: 'paper_overview', paperId, clientRequestId: randomUUID(), inputs: {},
       startRows: startOverviewRows(paperId, false) }));
-    expect(terminalOf(stream)).toMatchObject([{ event: 'run.done', data: { citations: Array.from({ length: 3 }, () => ({ status: 'unchecked' })) } }]);
+    expect(terminalOf(stream)).toMatchObject([{ event: 'run.done', data: { citations: Array.from({ length: 3 }, () => ({ status: 'verbatim', score: 1 })) } }]);
     const saved = readOverview(env.db, paperId);
     env.db.transaction(tx => startOverviewRows(paperId, true).insert(tx, randomUUID()));
     startupRecovery(env.sqlite, env.paths);

@@ -17,7 +17,7 @@ function show(dto: OverviewDto, uploaded = false) {
 it('opening an empty overview only reads the paper; generation is an explicit request', async () => {
   const { server } = show({ result: null, pending: null }, true);
   const create = await screen.findByRole('button', { name: '요약 만들기' });
-  expect(screen.getByTestId('pn-overview-upload').textContent).toContain('검증하지 않습니다');
+  expect(screen.getByTestId('pn-overview-upload').textContent).toContain('업로드 PDF에서는 식 번호를 대조하지 않습니다');
   expect(server.calls.map(c => c.method)).toEqual(['GET']);
   fireEvent.click(create);
   await waitFor(() => expect(server.streamCount()).toBe(1));

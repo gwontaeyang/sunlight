@@ -128,10 +128,12 @@ export function CitationChip({ ordinal }: { ordinal: number }) {
   }
 }
 
+export const UPLOAD_EQUATION_NOTICE = '업로드 PDF에서는 식 번호를 대조하지 않습니다';
+
 /** Korean reason of an `unchecked` quote (citations.detail, PLAN_M2 3.3 uncheckedReason). */
 export const UNCHECKED_TEXT: Record<UncheckedReason, { chip: string; title: string }> = {
   legacy_anchor: { chip: '이전 인용 미확인', title: '저장된 위치에서 인용 원문을 확인할 수 없습니다' },
-  uploaded_pdf: { chip: '업로드 PDF · 대조 제한', title: '업로드 PDF에서는 인용 원문을 검증하지 않습니다' },
+  uploaded_pdf: { chip: '원문 대조 미확인', title: '저장된 위치에서 인용 원문을 확인할 수 없습니다' },
   work_budget: { chip: '작업량 초과', title: '대조 시간 한도' },
   quote_too_long: { chip: '인용이 너무 김', title: '인용이 너무 김' },
   text_too_long: { chip: '논문이 너무 김', title: '논문이 너무 김' },
@@ -248,7 +250,7 @@ export function EqRefChip({ ordinal, text }: { ordinal: number; text: string }) 
         </>
       );
     case 'unindexed': {
-      if (uploaded) return <span className={neutral} title="업로드 PDF에서는 식 번호를 대조하지 않습니다">{name} · 번호 미확인</span>;
+      if (uploaded) return <span className={neutral} title={UPLOAD_EQUATION_NOTICE}>{name} · 번호 미확인</span>;
       const one = c.eqNumber !== undefined ? equationByNumber(structure, c.eqNumber) : null;
       return (
         <>

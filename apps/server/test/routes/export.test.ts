@@ -9,10 +9,11 @@ describe('papers.exportMd', () => {
   afterEach(async () => { await s.close(); });
 
   const stamp = { createdAt: 1, updatedAt: 1 };
-  function paper(id = 'study', source: 'arxiv' | 'upload' = 'arxiv') {
+  function paper(id = 'study', source: typeof papers.$inferSelect.source = 'arxiv') {
     s.deps.db.insert(papers).values({
       id, source, title: 'Example paper', authorsJson: '["Author A","Author B"]', year: 2024,
       ...(id === 'study' && source === 'arxiv' ? { arxivId: '2401.12345', arxivVersion: 2, doi: '10.1234/sample' } : {}),
+      ...(source === 'upload' ? { readableAt: 1, pageCount: 2 } : {}),
       ingestStatus: 'done', ...stamp,
     }).run();
   }
@@ -121,10 +122,10 @@ describe('papers.exportMd', () => {
     expect(md).not.toContain('검증된 인용');
   });
 
-  it('does not verify an ambiguous freehand selection or an old citation that changed scientific notation', async () => {
+  it.each(['arxiv', 'upload'] as const)('does not verify an ambiguous freehand selection or an old citation that changed scientific notation (%s)', async source => {
     const repeated = 'Repeated phrase';
     const text = `${repeated}. ${repeated}. Value 10³.`;
-    paper();
+    paper('study', source);
     page(text);
     highlight({ id: 'h', kind: 'text', quoteExact: repeated });
     thread('t', 'study', 'h');
@@ -135,17 +136,48 @@ describe('papers.exportMd', () => {
     expect(md).not.toContain('검증된 인용');
   });
 
-  it('marks an uploaded PDF unverified even when its selection, citation, page and offsets all agree', async () => {
+  it('rechecks selections and linked quotes on the indexed page of an uploaded PDF', async () => {
     const exact = 'Exact words on the page';
+    const repeated = 'Repeated phrase';
     paper('study', 'upload');
-    page(exact);
+    page(`${exact}. ${repeated}. ${repeated}.`);
+    const select = async (text: string) => {
+      const res = await s.req('/api/papers/study/highlights', {
+        method: 'POST', headers: { 'X-SP-Token': s.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'text', quote: { exact: text }, page: 2, rects: [{ page: 2, x: 0.1, y: 0.1, w: 0.5, h: 0.1 }], color: 1 }),
+      });
+      expect(res.status).toBe(200);
+      return JSON.parse(res.text);
+    };
+    const unique = await select(exact);
+    expect(unique.position).toEqual({ page: 2, start: 0, end: exact.length });
+    expect((await select(repeated)).position).toBeNull();
+    thread('t', 'study', unique.id);
+    message('m', 't');
+    quote('m', exact, 'verbatim', 1, 0);
+    quote('m', repeated, 'ambiguous', 2);
+    const md = await markdown();
+    expect(md).toContain('- 출처: 업로드 PDF\n');
+    expect(md).toContain(`선택한 원문 · 검증된 인용\n\n> ${exact}`);
+    expect(md).toContain(`선택한 원문 · 모호 · 동일 원문 후보가 여러 곳\n\n> ${repeated}`);
+    expect(md).toContain(`대화 · 검증된 인용 · 2쪽\n\n> ${exact}`);
+    expect(md).toContain(`대화 · 모호 · 동일 원문 후보가 여러 곳 · 2쪽\n\n> ${repeated}`);
+  });
+
+  it('keeps quotes unverified for an uploaded page without text or an RIS metadata-only record', async () => {
+    paper('study', 'upload');
+    const exact = 'No indexed page text here';
     highlight({ id: 'h', kind: 'text', quoteExact: exact, startOffset: 0, endOffset: exact.length });
     thread('t', 'study', 'h');
     message('m', 't');
     quote('m', exact, 'verbatim', 1, 0);
     const md = await markdown();
-    for (const expected of ['업로드 PDF', exact, '미확인', '2쪽']) expect(md).toContain(expected);
+    expect(md).toContain('선택한 원문 · 미확인');
+    expect(md).toContain('대화 · 미확인 · 2쪽');
     expect(md).not.toContain('검증된 인용');
+
+    paper('bibliography', 'ris');
+    expect((await request('bibliography')).text).toContain('RIS 서지 정보 · 본문 없음');
   });
 
   it('keeps notes whose link was removed, scopes foreign relations, and omits unlinked and uncommitted citations', async () => {
@@ -185,8 +217,8 @@ describe('papers.exportMd', () => {
     expect(md).toContain('````markdown\n' + body + '\n````');
   });
 
-  it('carries a linked equation number and its indexed page without calling it a verified quote', async () => {
-    paper();
+  it.each(['arxiv', 'upload'] as const)('carries a linked equation number without confirming a PDF-only equation or calling it a verified quote (%s)', async source => {
+    paper('study', source);
     highlight({ id: 'area', kind: 'area' });
     thread('t', 'study', 'area');
     message('m', 't');
@@ -198,7 +230,7 @@ describe('papers.exportMd', () => {
       eqNumber: '3', equationId: 'eq', status: 'resolved', score: 1,
     }).run();
     const md = await markdown();
-    expect(md).toContain('식 3 · 식 번호 확인 · 8쪽');
+    expect(md).toContain(source === 'arxiv' ? '식 3 · 식 번호 확인 · 8쪽' : '식 3 · 미확인');
     expect(md).not.toContain('검증된 인용');
   });
 

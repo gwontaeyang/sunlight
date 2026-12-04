@@ -5,7 +5,7 @@ import type { ApiResponse, GlossaryTermDto } from '@study-paper/shared/contracts
 import { normalizeTerm, type Citation, type GlossaryOrigin } from '@study-paper/shared/contracts/domain';
 import { ApiError } from '../api/client';
 import { qk } from '../api/queryKeys';
-import { UNCHECKED_TEXT } from '../markdown/chips';
+import { UNCHECKED_TEXT, UPLOAD_EQUATION_NOTICE } from '../markdown/chips';
 import { useStoredPair } from '../markdown/renderStored';
 import { SpMarkdown } from '../markdown/SpMarkdown';
 import { usePanelApi } from './panelApi';
@@ -15,7 +15,7 @@ type Match = ApiResponse<'glossary.otherPapers'>['matches'][number];
 const linkStyle = 'rounded-sl-control text-sl-accent underline underline-offset-2 focus-visible:outline-2';
 
 function sourceLabel(c: Citation, pdfOnly: boolean): string {
-  if (pdfOnly) return '업로드 PDF · 원문 대조 제한';
+  if (pdfOnly && c.kind === 'equation') return '수식 번호 미확인';
   switch (c.status) {
     case 'verbatim': return '원문에서 찾음';
     case 'fuzzy': return '원문과 비슷한 문장';
@@ -38,15 +38,15 @@ function MatchCard({ match: { paperTitle, pdfOnly, term } }: { match: Match }) {
       <p className="text-sl-label text-sl-muted">{term.term} · {ORIGIN_TEXT[term.origin]}</p>
       {term.definitionKo ? (
         <SpMarkdown displayMd={parsed.displayMd} blocks={parsed.blocks} phase="final" readOnlyLinks
-          citations={pdfOnly ? [] : citations} unpaired={paired === null} />
+          citations={pdfOnly ? citations.filter(c => c.kind === 'quote') : citations} unpaired={paired === null} />
       ) : <p className="text-sl-muted">저장된 정의가 없습니다.</p>}
-      {pdfOnly && <p className="text-sl-label text-sl-muted">업로드 PDF의 인용문과 식 번호는 원문 대조가 제한됩니다.</p>}
+      {pdfOnly && <p className="text-sl-label text-sl-muted">{UPLOAD_EQUATION_NOTICE}.</p>}
       {paired && (citations.length ? (
         <ol aria-label="저장된 인용과 출처" className="space-y-1.5 border-l-2 border-sl-line pl-2">
           {citations.map(c => <li key={c.ordinal} data-testid="pn-glossary-other-source">
             <span className="text-sl-label text-sl-muted">
               {c.kind === 'quote' ? `인용 ${c.ordinal}` : `식 (${c.eqNumber})`} · {sourceLabel(c, pdfOnly)}
-              {!pdfOnly && c.position && ` · ${c.position.page}쪽`}
+              {(c.kind === 'quote' || !pdfOnly) && c.position && ` · ${c.position.page}쪽`}
             </span>
             {c.kind === 'quote' && <blockquote className="text-sl-ui text-sl-body">{c.quote}</blockquote>}
           </li>)}

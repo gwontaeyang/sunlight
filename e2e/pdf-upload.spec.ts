@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { quoteEqualsN1 } from '../packages/shared/src/anchor/matchQuote';
 import { makeUploadPdf } from '../apps/server/test/fixtures/uploadPdf';
 import { openPanelTab, pdfPage, selectAndPress, waitForAnswerTerminal, waitForPdf } from './actions';
 import { apiToken, hostPort, rawRequest } from './helpers';
@@ -116,7 +117,10 @@ for (const theme of ['light', 'dark'] as const) {
     await capture('library');
 
     // A fresh invisible document subject isolates this scenario from byte-based import deduplication.
-    const bytes = await makeUploadPdf({ subject: randomUUID() });
+    // The synthetic explanation quotes these two sentences. Only the first has a unique PDF position.
+    const unique = 'We estimate the robot pose by minimizing the point-to-point residual between consecutive scans.';
+    const repeated = 'The data association uses a fixed threshold of 0.5 m and a robust kernel.';
+    const bytes = await makeUploadPdf({ subject: randomUUID(), firstPageLines: [unique, repeated, repeated] });
     const paperId = await uploadNew(page, bytes, theme === 'light' ? 'picker' : 'drop');
     const row = page.locator(`[data-paper-id="${paperId}"]`);
     const editedTitle = 'Learning Point Registration · Reading Notes';
@@ -155,14 +159,25 @@ for (const theme of ['light', 'dark'] as const) {
       const start = () => selectAndPress(page, { timeoutMs, pageNumber: 1, text: 'We pair each scan point', key: 'e' });
       expect(await waitForAnswerTerminal(page, { start, timeoutMs })).toBe('done');
       const answer = id('live-message');
-      await expect(answer.locator('[data-testid="sp-chip"][data-reason="uploaded_pdf"]').first()).toBeVisible();
-      await expect(answer.locator('[data-status="verbatim"], [data-status="p-grounded"], [data-status="resolved"]')).toHaveCount(0);
+      await expect(answer.locator('[data-status="verbatim"]')).toHaveCount(1);
+      await expect(answer.locator('[data-status="ambiguous"]')).toHaveCount(1);
+      await expect(answer.locator('[data-status="p-grounded"]')).toHaveCount(1);
+      await expect(answer.getByText('식 (1) · 번호 미확인')).toBeVisible();
+      await expect(answer.locator('[data-status="resolved"]')).toHaveCount(0);
       await id('rd-study-path-open').click();
       await expect(id('rd-upload-study-limit')).toBeVisible();
       await id('rd-study-path-generate').click();
       await expect(id('rd-study-saved')).toContainText('저장된 공부 자료');
       await expect(id('rd-study-stage-7')).toHaveCount(1);
-      await expect(id('rd-study-path').locator('[data-status="verbatim"], [data-status="p-grounded"], [data-status="resolved"]')).toHaveCount(0);
+      await expect(id('rd-study-stage-3').locator('[data-status="verbatim"]')).toHaveCount(1);
+      await expect(id('rd-study-stage-3').locator('[data-status="p-grounded"]')).toHaveCount(1);
+      await expect(id('rd-study-stage-4').getByText('식 (1) · 번호 미확인')).toBeVisible();
+      await expect(id('rd-study-path').locator('[data-status="resolved"]')).toHaveCount(0);
+      await id('rd-study-stage-3').locator('button[data-status="verbatim"]').click();
+      await expect(id('rd-study-path')).toBeHidden();
+      const flash = pdfPage(page, 1).getByTestId('citation-flash');
+      await expect(flash).toBeVisible();
+      expect(quoteEqualsN1(unique, (await flash.getAttribute('data-flash-text'))!)).toBe(true);
     } finally {
       await removeNew(baseURL!, paperId);
     }

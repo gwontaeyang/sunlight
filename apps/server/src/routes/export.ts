@@ -1,7 +1,7 @@
 // Owner A. Portable Markdown for the notes and highlights of one live paper.
 import { asc, eq } from 'drizzle-orm';
 import { findExactHits, MAX_ANSWER_WORK, quoteEqualsN1, WorkBudget } from '@study-paper/shared/anchor/matchQuote';
-import { eqNumberKey } from '@study-paper/shared/contracts/domain';
+import { eqNumberKey, type PaperSource } from '@study-paper/shared/contracts/domain';
 import { citations, highlights, notes, papers, sections } from '../db/schema';
 import { notFound, routeParams, type AppDeps, type RouteModule } from '../deps';
 import { toPaperSummary } from './papers';
@@ -82,13 +82,13 @@ function highlightStatus(h: Highlight, text: string | undefined, budget: WorkBud
   return UNCHECKED;
 }
 
-function citationLines(c: LinkedCitation, upload: boolean, pageText: (page: number) => string | undefined): string[] {
+function citationLines(c: LinkedCitation, source: PaperSource, pageText: (page: number) => string | undefined): string[] {
   const owner = c.ownerType === 'message' ? '대화' : '복습 카드';
   if (c.kind === 'equation') {
     let status = UNCHECKED;
     let page = '';
-    if (!upload && c.status === 'ambiguous') status = '모호';
-    if (!upload && (c.status === 'resolved' || c.status === 'no_anchor') && c.indexedNumber && c.eqNumber &&
+    if (source === 'arxiv' && c.status === 'ambiguous') status = '모호';
+    if (source === 'arxiv' && (c.status === 'resolved' || c.status === 'no_anchor') && c.indexedNumber && c.eqNumber &&
         eqNumberKey(c.indexedNumber) === eqNumberKey(c.eqNumber)) {
       status = '식 번호 확인';
       page = c.indexedPage === null ? ' · 쪽 위치 없음' : ' · ' + c.indexedPage + '쪽';
@@ -97,8 +97,8 @@ function citationLines(c: LinkedCitation, upload: boolean, pageText: (page: numb
   }
 
   let status = UNCHECKED;
-  if (!upload && c.status === 'ambiguous') status = AMBIGUOUS;
-  if (!upload && c.status === 'verbatim' && c.quote && c.page !== null && c.startOffset !== null && c.endOffset !== null) {
+  if (source !== 'ris' && c.status === 'ambiguous') status = AMBIGUOUS;
+  if (source !== 'ris' && c.status === 'verbatim' && c.quote && c.page !== null && c.startOffset !== null && c.endOffset !== null) {
     const text = pageText(c.page);
     if (text !== undefined && c.startOffset >= 0 && c.endOffset > c.startOffset && c.endOffset <= text.length &&
         quoteEqualsN1(c.quote, text.slice(c.startOffset, c.endOffset))) status = VERIFIED;
@@ -110,12 +110,11 @@ function citationLines(c: LinkedCitation, upload: boolean, pageText: (page: numb
 function exportPaper(deps: AppDeps, id: string): string {
   const paper = deps.db.select().from(papers).where(eq(papers.id, id)).get();
   if (!paper || paper.deletingAt !== null) throw notFound('paper');
-  const unverifiedSource = paper.source !== 'arxiv';
   const { authors } = toPaperSummary(paper);
   const blocks = ['# ' + inline(paper.title)];
   const metadata = ['- 저자: ' + (authors.length ? authors.map(inline).join(', ') : '정보 없음')];
   if (paper.year !== null) metadata.push('- 발행 연도: ' + paper.year);
-  const sources = { arxiv: 'arXiv', upload: '업로드 PDF · 원문 인용 미확인', ris: 'RIS 서지 정보 · 본문 없음' };
+  const sources = { arxiv: 'arXiv', upload: '업로드 PDF', ris: 'RIS 서지 정보 · 본문 없음' };
   metadata.push('- 출처: ' + sources[paper.source]);
   if (paper.arxivId) metadata.push('- arXiv: ' + inline(paper.arxivId) + (paper.arxivVersion === null ? '' : 'v' + paper.arxivVersion));
   if (paper.doi) metadata.push('- DOI: ' + inline(paper.doi));
@@ -152,7 +151,7 @@ function exportPaper(deps: AppDeps, id: string): string {
     const kind = h.kind === 'area' ? '영역 하이라이트' : '하이라이트';
     blocks.push('## ' + kind + ' ' + (index + 1) + location(h.page, h.sectionId));
     if (h.kind === 'text' && h.quoteExact) {
-      const status = unverifiedSource ? UNCHECKED : highlightStatus(h, pageText(h.page), budget);
+      const status = paper.source === 'ris' ? UNCHECKED : highlightStatus(h, pageText(h.page), budget);
       blocks.push('선택한 원문 · ' + status, quoted(h.quoteExact));
     }
     if (h.comment) blocks.push('**개인 메모**', personalNote(h.comment));
@@ -162,7 +161,7 @@ function exportPaper(deps: AppDeps, id: string): string {
     const cites = citesByMark.get(h.id);
     if (cites) {
       blocks.push('### 연결된 인용');
-      for (const c of cites) blocks.push(...citationLines(c, unverifiedSource, pageText));
+      for (const c of cites) blocks.push(...citationLines(c, paper.source, pageText));
     }
   }
   for (const n of notesByMark.get(null) ?? []) {

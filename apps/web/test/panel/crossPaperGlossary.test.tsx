@@ -42,7 +42,7 @@ it('requests only on demand, separates different meanings, and links to exact gl
   expect(server.calls.map(c => [c.method, c.url])).toEqual([['GET', endpoint]]);
 });
 
-it('withholds mismatched evidence, marks ambiguous and unchecked quotes, and respects the target PDF source', async () => {
+it.each([false, true])('withholds mismatched evidence, marks ambiguous and unchecked quotes (pdfOnly=%s), and respects the target source', async pdfOnly => {
   const ambiguous = { ...sample('ambiguous', 'paper-a', '<q>반복된 문장</q> <q>긴 문장</q>'), citations: [
     { kind: 'quote', ordinal: 1, quote: '반복된 문장', score: 0, status: 'ambiguous', candidates: 2 },
     { kind: 'quote', ordinal: 2, quote: '긴 문장', score: 0, status: 'unchecked', uncheckedReason: 'quote_too_long' },
@@ -50,16 +50,17 @@ it('withholds mismatched evidence, marks ambiguous and unchecked quotes, and res
   const b = result.matches[0]!;
   const data = { matches: [{ ...b, term: { ...b.term, definitionKo: '다른 내용 <q>인용이 바뀜</q> [[P]]' } },
     { paperTitle: '다른 PDF', pdfOnly: true, term: { ...b.term, id: 'upload', paperId: 'paper-upload' } },
-    { paperTitle: '나머지', pdfOnly: false, term: ambiguous }] };
+    { paperTitle: '나머지', pdfOnly, term: ambiguous }] };
   renderWithApi(<CrossPaperGlossary term={current} />, () => ({ status: 200, json: data }));
   toggle();
   const [mismatch, uploaded, unresolved] = (await screen.findAllByTestId('pn-glossary-other-match')).map(row => within(row));
   expect(mismatch!.getByTestId('pn-unpaired-note')).toBeTruthy();
   expect(mismatch!.queryByText(quote)).toBeNull();
   expect(uploaded!.getByText(quote)).toBeTruthy();
-  expect(uploaded!.queryByText(/원문에서 찾음/)).toBeNull();
-  expect(uploaded!.queryByText(/3쪽/)).toBeNull();
-  expect(uploaded!.getByText(/인용문과 식 번호는 원문 대조가 제한/)).toBeTruthy();
+  expect(uploaded!.getByText(/원문에서 찾음 · 3쪽/)).toBeTruthy();
+  expect(uploaded!.getByTestId('sp-badge').getAttribute('data-status')).toBe('p-grounded');
+  expect(uploaded!.getByText(/식 \(2\) · 수식 번호 미확인/)).toBeTruthy();
+  expect(uploaded!.queryByText(/수식 색인에 있음/)).toBeNull();
   expect(unresolved!.getByText(/위치가 여러 곳/)).toBeTruthy();
   expect(unresolved!.getByText(/인용이 너무 김/)).toBeTruthy();
 });

@@ -1,7 +1,7 @@
 // Two tiny original pages with controllable metadata, typography and PDF outline destinations.
 import { PDFDocument, PDFName, PDFString, StandardFonts } from 'pdf-lib';
 
-export async function makeUploadPdf(options: { bookmarks?: boolean; title?: string; scan?: boolean; subject?: string } = {}): Promise<Uint8Array> {
+export async function makeUploadPdf(options: { bookmarks?: boolean; title?: string; scan?: boolean; subject?: string; firstPageLines?: string[] } = {}): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const title = options.title ?? 'Learning Point Registration';
   if (title) doc.setTitle(title);
@@ -26,6 +26,7 @@ export async function makeUploadPdf(options: { bookmarks?: boolean; title?: stri
     draw(headings[i]!, y, i === 0 ? 17 : 11, true); // the second heading is the same size as body text
     body[i]!.forEach((text, index) => draw(text, y - 38 - 20 * index, 11));
     draw('Figure 1. Sample points', y - 125, 14, true);
+    if (i === 0) options.firstPageLines?.forEach((text, index) => draw(text, 430 - 18 * index, 10));
     draw(String(i + 1), 22, 11);
   }
   if (options.bookmarks) {
