@@ -58,6 +58,7 @@ import { BYTE_LIMITS, type FetchImpl } from './safeFetch';
 import { commitImportStructure, commitUpgradeStructure, mergeWarnings, publishSupplementV2, buildSupplementInput, StructureCommitError, type StoredLatex } from './structureStore';
 import { structureUpgradeState } from './structureUpgradeState';
 import { buildSupplementV1, contextModeFor, publishSupplement, SUPPLEMENT_FILE, SUPPLEMENT_VERSION } from './supplement';
+import { storedPaperPath } from '../paths';
 
 /** Steps of an ingest job (import_arxiv, retry_ingest) in order. */
 export const INGEST_STEPS = ['resolve', 'metadata', 'pdf', 'text', 'html', 'structure', 'anchor', 'supplement'] as const satisfies readonly JobStepName[];
@@ -720,7 +721,7 @@ export class IngestService {
     );
     this.checkAbort(run);
     this.setStep(run, 'pdf', 'ok', `${written.bytes} bytes`, () => {
-      recordFile(this.deps.db, { paperId: run.paperId, kind: 'pdf', relPath: `papers/${run.paperId}/${PDF_FILE}`, sha256: written.sha256, bytes: written.bytes, mime: 'application/pdf' }, this.now());
+      recordFile(this.deps.db, { paperId: run.paperId, kind: 'pdf', relPath: storedPaperPath(run.paperId, PDF_FILE), sha256: written.sha256, bytes: written.bytes, mime: 'application/pdf' }, this.now());
       this.deps.db.update(papers).set({ pdfSha256: written.sha256, updatedAt: this.now() }).where(eq(papers.id, run.paperId)).run();
     });
   }
@@ -989,7 +990,7 @@ export class IngestService {
         const pub = publishSupplement(this.deps.paths.tmpDir, paperDir, text);
         if (p.supplementSha256 !== null && p.supplementSha256 !== pub.sha256) throw new IngestError('supplement_exists', 'a different supplement is already recorded');
         this.setStep(run, 'supplement', 'ok', `v${SUPPLEMENT_VERSION}, contextMode=${contextMode}${pub.result === 'identical' ? ' (already published)' : ''}`, () => {
-          recordFile(this.deps.db, { paperId: run.paperId, kind: 'supplement', relPath: `papers/${run.paperId}/${SUPPLEMENT_FILE}`, sha256: pub.sha256, bytes: pub.bytes, mime: 'text/plain' }, now);
+          recordFile(this.deps.db, { paperId: run.paperId, kind: 'supplement', relPath: storedPaperPath(run.paperId, SUPPLEMENT_FILE), sha256: pub.sha256, bytes: pub.bytes, mime: 'text/plain' }, now);
           const cur = this.deps.db.select({ w: papers.ingestWarningsJson }).from(papers).where(eq(papers.id, run.paperId)).get();
           // No structure: v1 + structureSource 'none' (the M1 publication), with the reason as warnings.
           this.deps.db

@@ -29,7 +29,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { files, papers } from './db/schema';
 import { HttpError, notFound } from './deps';
 import type { RunTx } from './llm/runContract';
-import type { DataPaths } from './paths';
+import { storedPaperPath, type DataPaths } from './paths';
 
 export interface StoredCapture {
   fileId: string;
@@ -123,7 +123,7 @@ export function storeCapture(deps: CaptureDeps, paperId: string, base64: string,
     throw e;
   }
 
-  const relPath = `papers/${paperId}/captures/${fileId}.png`;
+  const relPath = storedPaperPath(paperId, 'captures', `${fileId}.png`);
   return {
     fileId,
     sha256,

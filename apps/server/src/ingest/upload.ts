@@ -16,6 +16,7 @@ import { PDF_FILE } from './pipeline';
 import { SUPPLEMENT_V2_VERSION } from './structureStore';
 import { contextModeFor } from './supplement';
 import { buildUploadTextContext } from './uploadTextContext';
+import { storedPaperPath } from '../paths';
 
 function pdfFilename(header: string | null): string {
   let name: string;
@@ -124,8 +125,8 @@ async function ingestUpload(deps: AppDeps, request: Request): Promise<ApiRespons
         contextMode, pageCount: parsed.pageCount, pdfSha256: pdf.sha256, supplementSha256, supplementVersion: SUPPLEMENT_V2_VERSION,
         createdAt: now, updatedAt: now,
       }).run();
-      recordFile(deps.db, { paperId: id, kind: 'pdf', relPath: `papers/${id}/${PDF_FILE}`, ...pdf, mime: 'application/pdf' }, now);
-      recordFile(deps.db, { paperId: id, kind: 'supplement', relPath: `papers/${id}/${supplementFile}`, sha256: supplementSha256, bytes: supplement.length, mime: 'text/plain' }, now);
+      recordFile(deps.db, { paperId: id, kind: 'pdf', relPath: storedPaperPath(id, PDF_FILE), ...pdf, mime: 'application/pdf' }, now);
+      recordFile(deps.db, { paperId: id, kind: 'supplement', relPath: storedPaperPath(id, supplementFile), sha256: supplementSha256, bytes: supplement.length, mime: 'text/plain' }, now);
       const insertPage = deps.sqlite.prepare('INSERT INTO page_texts (paperId,page,text,itemsJson,pdfjsVersion) VALUES (?,?,?,?,?)');
       for (const { page, text, itemsJson } of index) insertPage.run(id, page, text, itemsJson, PDFJS_VERSION);
       const sectionIds = parsed.sections.map(() => randomUUID());
