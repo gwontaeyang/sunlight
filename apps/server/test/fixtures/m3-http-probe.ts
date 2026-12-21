@@ -1,4 +1,7 @@
 import { guardedFetch } from '../../src/security/network';
+import { loadLiveChecks } from '../../src/liveCheckHook';
+
+await loadLiveChecks();
 let sent = 0;
 globalThis.fetch = async (_url, init) => {
   sent++;

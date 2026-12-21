@@ -47,17 +47,22 @@ describe('spawn entry points', () => {
     expect(imports('scripts/doctor.ts')).toEqual({ mentions: 1, statements: ["import { execFileSync } from 'node:child_process';"] });
   });
 
-  it('claudeCli.ts: one spawn( inside the guardLiveRun callback, one execFile( (health), watchLiveRun in run(), a rate_limit event in the rate_limit_event branch', () => {
+  it('claudeCli.ts: one spawn( that the live checks gate, one execFile( (health), their watch in run(), a rate_limit event in the rate_limit_event branch', () => {
     const code = stripComments(readFileSync(join(REPO_ROOT, 'apps/server/src/llm/claudeCli.ts'), 'utf8'));
     expect(code.match(/(^|[^A-Za-z0-9_$.])spawn\(/gm)?.length).toBe(1);
-    expect(code).toMatch(/guardLiveRun\([^;]*\(\) => spawn\(/);
+    expect(code).toMatch(/const start = \(\) => spawn\(/);
+    expect(code).toMatch(/const g = live \? live\.start\(start\) : \{ ok: true as const, value: start\(\) \};/);
+    expect(code.match(/(^|[^.\w])start\(/gm)?.length).toBe(1); // called directly only where no check applies
+    expect(code.match(/\(start\)/g)?.length).toBe(1);
+    expect(code).toMatch(/live = liveChecks\(\)\?\.beginRun\(/);
+    expect(stripComments(readFileSync(join(REPO_ROOT, 'apps/server/src/liveChecks/checks.ts'), 'utf8'))).toMatch(/start: \(spawnFn\) => guardLiveRun\([^;]*, spawnFn, /);
     expect(code.match(/execFile\(/g)?.length).toBe(1);
     // no other child_process function called directly, nor one called through a member (cp.spawn(, x.fork( …;
     // `.exec(` is left out of the member form: it is RegExp.prototype.exec, and a namespace import is refused above)
     expect(code.match(/(^|[^A-Za-z0-9_$.])(spawnSync|execSync|execFileSync|exec|fork)\s*\(/gm)).toBeNull();
     expect(code.match(/\.\s*(spawn|spawnSync|execSync|execFile|execFileSync|fork)\s*\(/g)).toBeNull();
     expect(code).toMatch(/health\(\)[^{]*\{\s*const plan = resolveClaudeSpawn\(this\.opts\.claudeBin, \['--version'\], this\.opts\);[\s\S]*?execFile\(plan\.command, plan\.args,/);
-    expect(code).toMatch(/run\(req: LlmRunRequest\): AsyncIterable<LlmEvent> \{\s*return watchLiveRun\(runChild\(/);
+    expect(code).toMatch(/run\(req: LlmRunRequest\): AsyncIterable<LlmEvent> \{\s*const events = runChild\([^;]*;\s*return liveChecks\(\)\?\.watch\(events, [^;]*\?\? events;/);
     expect(code).toMatch(/if \(type === 'rate_limit_event'\) \{\s*rateLimit = rateLimitFromEvent\(e\);\s*ch\.push\(\{ type: 'rate_limit', rateLimit \}\)/);
   });
 });

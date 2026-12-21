@@ -8,6 +8,9 @@ import { pipeline } from 'node:stream/promises';
 import { assertStartupPaths } from '../apps/server/src/security/startupPaths';
 import { resolveDataDir } from '../apps/server/src/security/runtimePaths';
 import { guardedFetch } from '../apps/server/src/security/network';
+import { loadLiveChecks } from '../apps/server/src/liveCheckHook';
+
+await loadLiveChecks(); // the HTTP budget of a campaign, when one is selected
 
 const FIXTURES = [
   { id: '2209.15397', version: 2, label: 'KISS-ICP' },

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openSqlite } from '../../src/db/client';
-import { initLiveLedger } from '../../src/llm/liveLedger';
+import { initLiveLedger } from '../../src/liveChecks/ledger';
 import { liveE2eExit } from '../../../../scripts/live-e2e';
 import { LocalApi } from '../../../../scripts/lib/localApi';
 import { ALL_NOTATION_KEYS, LIVE_CALL_PLAN, LIVE_CAPS, LIVE_PAPERS } from '../../../../scripts/lib/liveE2ePlan';

@@ -1,6 +1,6 @@
 // Live smoke of the real `claude -p` path (PLAN 2.4, 3, 10; PLAN_M2 7, BRIEF_B B9). Owner B.
 // Opt-in: SP_LIVE=1 SP_LIVE_LEDGER=<dir> npm run test:live — refused without a ledger. The call count is enforced by the
-// live ledger (llm/liveLedger.ts guardLiveRun at the spawn site), not by this script: with fewer than 3 haiku calls
+// live ledger (liveChecks/ledger.ts guardLiveRun at the spawn site), not by this script: with fewer than 3 haiku calls
 // left (or STOP / STOP_REQUESTED) nothing is called; a budget_exhausted / ledger_locked answer stops the script. It
 // never removes lock or STOP files. The rate-limit stop is the ledger's (watchLiveRun at the CLI event); the
 // adapter's `rate_limit` events pass through here unhandled. Its own terminal check follows the ledger's rule
@@ -23,13 +23,14 @@ import { parseAnswer } from '@study-paper/shared/markup/parseAnswer';
 import type { LlmEvent, LlmRunRequest } from '../apps/server/src/llm/adapter';
 import { resolveCitations } from '../apps/server/src/llm/citations';
 import { ClaudeCliAdapter, type CliErrorEvent, type CliResultEvent } from '../apps/server/src/llm/claudeCli';
-import { RATE_WARNING_STATUS, readLiveLedger, readRateWarningApproval } from '../apps/server/src/llm/liveLedger';
+import { RATE_WARNING_STATUS, readLiveLedger, readRateWarningApproval } from '../apps/server/src/liveChecks/ledger';
 import { buildPaperPrefix } from '../apps/server/src/llm/paperContext';
 import { SYSTEM_PROMPT } from '../apps/server/src/llm/runManager';
 import { serializeTask } from '../apps/server/src/llm/taskSerialize';
 import { extractPageTexts } from '../apps/server/src/ingest/pdfText';
 import { assertStartupPaths } from '../apps/server/src/security/startupPaths';
 import { resolveDataDir } from '../apps/server/src/security/runtimePaths';
+import { loadLiveChecks } from '../apps/server/src/liveCheckHook';
 
 /** The calls this script makes (all haiku). The ledger enforces the count; this is what it needs left. */
 const MAX_CALLS = 3;
@@ -72,6 +73,7 @@ function estimateTokens(s: string): number {
   return hangul + Math.ceil(other / 3);
 }
 
+await loadLiveChecks(); // the ledger gates every spawn below
 const adapter = new ClaudeCliAdapter({ claudeBin: process.env.SP_CLAUDE_BIN ?? 'claude', cwd: join(dataDir, 'claude-cwd') });
 let calls = 0;
 const failures: string[] = [];

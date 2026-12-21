@@ -11,7 +11,7 @@
 //           exists (checked every 16 reads) or after ms, whichever comes first. Prints {bad, reads, stoppedBy: until|ms}.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { guardLiveRun, stopLiveLedger } from '../../src/llm/liveLedger';
+import { guardLiveRun, stopLiveLedger } from '../../src/liveChecks/ledger';
 
 const [mode, raw] = process.argv.slice(2);
 const o = JSON.parse(raw ?? '{}') as Record<string, unknown>;

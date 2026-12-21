@@ -1,12 +1,16 @@
 import { existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkManagedModelSettings, initCampaign, readCampaign } from '../../src/security/m3Campaign';
+import { checkManagedModelSettings, initCampaign, readCampaign } from '../../src/liveChecks/campaign';
 import { childEnv, ClaudeCliAdapter } from '../../src/llm/claudeCli';
 import type { LlmEvent } from '../../src/llm/adapter';
 import { collect, makeRequest, writeScript } from '../llm/fakeCli';
 import { tempDir } from '../helpers/tmp';
 import { REPO_ROOT, runProbe, waitFor } from '../helpers/proc';
+import { installLiveChecks } from '../../src/liveCheckHook';
+import { createLiveChecks } from '../../src/liveChecks/checks';
+
+installLiveChecks(createLiveChecks()); // what an entry point does when the environment asks for live checks
 
 const pins = { haiku:'claude-haiku-4-5', opus:'claude-opus-4-6', sonnet:'claude-sonnet-4-5' };
 afterEach(() => vi.unstubAllEnvs());

@@ -5,9 +5,9 @@ import { dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { z } from 'zod';
 import type { ModelAlias } from '@study-paper/shared/contracts/tasks';
-import { initLiveLedger, readLiveLedger, stopLiveLedger, type LiveCaps } from '../llm/liveLedger';
-import { realDataDirPrefixOf } from './realDataDir';
-import { blocksSubscriptionEnv } from './subscriptionEnv';
+import { initLiveLedger, readLiveLedger, stopLiveLedger, type LiveCaps } from './ledger';
+import { realDataDirPrefixOf } from '../security/realDataDir';
+import { blocksSubscriptionEnv } from '../security/subscriptionEnv';
 
 type Env = Record<string, string | undefined>;
 export const CAMPAIGN_ID = 'sunlight-m3';

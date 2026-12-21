@@ -4,10 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HostQueue } from '../../src/ingest/hostQueue';
 import { safeFetchText } from '../../src/ingest/safeFetch';
 import { guardedFetch } from '../../src/security/network';
-import { campaignModel, CLI_CAPS, initCampaign, readCampaign, reserveCampaignHttp } from '../../src/security/m3Campaign';
-import { guardLiveRun } from '../../src/llm/liveLedger';
+import { campaignModel, CLI_CAPS, initCampaign, readCampaign, reserveCampaignHttp } from '../../src/liveChecks/campaign';
+import { guardLiveRun } from '../../src/liveChecks/ledger';
 import { REPO_ROOT, runProbe } from '../helpers/proc';
 import { tempDir } from '../helpers/tmp';
+import { installLiveChecks } from '../../src/liveCheckHook';
+import { createLiveChecks } from '../../src/liveChecks/checks';
+
+installLiveChecks(createLiveChecks()); // what an entry point does when the environment asks for live checks
 
 const pins = { haiku: 'claude-haiku-4-5', opus: 'claude-opus-4-6', sonnet: 'claude-sonnet-4-5' };
 const root = () => { const p = join(tempDir(), 'campaign'); initCampaign(p, pins); return p; };

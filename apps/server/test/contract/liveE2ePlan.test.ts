@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { LlmErrorCode, type ModelAlias } from '@study-paper/shared/contracts/tasks';
 import type { Citation } from '@study-paper/shared/contracts/domain';
-import { initLiveLedger, readLiveLedger } from '../../src/llm/liveLedger';
+import { initLiveLedger, readLiveLedger } from '../../src/liveChecks/ledger';
 import { EQUATION_DEEP_HEADINGS } from '../../src/llm/headings';
 import { REPO_ROOT } from '../helpers/proc';
 import { fetchReferences, stripComments } from '../helpers/sourceScan';

@@ -14,7 +14,7 @@ import { REPO_ROOT } from '../helpers/proc';
 import { sourceFiles, stripComments } from '../helpers/sourceScan';
 
 const ROOTS = ['apps/server/src', 'apps/web/src', 'packages', 'scripts', 'e2e'];
-const LEDGER = 'apps/server/src/llm/liveLedger.ts';
+const LEDGER = 'apps/server/src/liveChecks/ledger.ts';
 const LIVE_E2E = 'scripts/live-e2e.ts';
 
 /** *.sh under the repository (no node_modules, .git or dist). */
@@ -91,7 +91,7 @@ describe('ALLOW_RATE_WARNING has one writer (결정 26)', () => {
     expect(code).toMatch(/function cmdInit\(a: LiveArgs\): void \{[\s\S]*?if \(a\.allowRateWarning\) \{\s*try \{\s*approval = allowRateWarning\(dir, rateWarningApprovalOf\(a\.mode\)\);/);
   });
 
-  it('the file name is spelled only in llm/liveLedger.ts (its constant), and only liveLedger.ts writes it — once, in allowRateWarning', () => {
+  it('the file name is spelled only in liveChecks/ledger.ts (its constant), and only that file writes it — once, in allowRateWarning', () => {
     const spelled = files.filter((f) => /(['"`])ALLOW_RATE_WARNING\1/.test(f.code)).map((f) => f.rel);
     expect(spelled).toEqual([LEDGER]);
     const ledger = files.find((f) => f.rel === LEDGER)!.code;

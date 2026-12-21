@@ -8,10 +8,14 @@ import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LlmEvent } from '../../src/llm/adapter';
 import { ClaudeCliAdapter } from '../../src/llm/claudeCli';
-import { allowRateWarning, guardLiveRun, initLiveLedger, rateLimitVerdict, readLiveLedger, readRateWarningApproval, readRateWarnings, stopLiveLedger, unlockLiveLedger, watchLiveRun, type LiveCaps } from '../../src/llm/liveLedger';
+import { allowRateWarning, guardLiveRun, initLiveLedger, rateLimitVerdict, readLiveLedger, readRateWarningApproval, readRateWarnings, stopLiveLedger, unlockLiveLedger, watchLiveRun, type LiveCaps } from '../../src/liveChecks/ledger';
 import { collect, fakeClaudeBin, makeRequest, paperPrefix } from '../llm/fakeCli';
 import { runProbe, waitFor, type ProbeResult } from '../helpers/proc';
 import { tempDir } from '../helpers/tmp';
+import { installLiveChecks } from '../../src/liveCheckHook';
+import { createLiveChecks } from '../../src/liveChecks/checks';
+
+installLiveChecks(createLiveChecks()); // what an entry point does when the environment asks for live checks
 
 const PROBE = join(__dirname, '..', 'fixtures', 'ledger-probe.ts');
 afterEach(() => {

@@ -17,7 +17,6 @@ import { recoverInterruptedRestore } from './db/restore';
 import { acquireInstanceLock, InstanceLockError, type InstanceLock } from './instanceLock';
 import { Lifecycle, SHUTDOWN_DEADLINE_MS } from './lifecycle';
 import { ClaudeCliAdapter, createRunTask } from './llm/index';
-import { bindLiveLedgerLifecycle } from './llm/liveLedger';
 import { recheckStoredQuotes } from './llm/recheckStoredQuotes';
 import { MockLlmAdapter } from './llm/mockAdapter';
 import { dataPaths, ensureDataDirs } from './paths';
@@ -26,6 +25,7 @@ import { startResultSweep } from './resultRetention';
 import { disableGlobalFetch } from './security/network';
 import { generateToken, removeRuntimeTokenFile, writeRuntimeTokenFile } from './security/token';
 import type { AppDeps } from './deps';
+import { loadLiveChecks } from './liveCheckHook';
 
 import { fileURLToPath } from 'node:url';
 
@@ -102,7 +102,7 @@ export async function startServer(userLauncher = false) {
   };
 
   const lifecycle = new Lifecycle();
-  bindLiveLedgerLifecycle(lifecycle.signal); // pending live-ledger STOP retries end with the server
+  await loadLiveChecks(lifecycle.signal); // acceptance runs only; normal use loads nothing
   const db = toDrizzle(sqlite);
   const mockDelay = process.env.SP_MOCK_CHUNK_DELAY_MS === undefined ? undefined : Number(process.env.SP_MOCK_CHUNK_DELAY_MS);
   const llm = config.llmMode === 'mock' ? new MockLlmAdapter({ chunkDelayMs: mockDelay }) : new ClaudeCliAdapter({ claudeBin: config.claudeBin, cwd: paths.claudeCwd });

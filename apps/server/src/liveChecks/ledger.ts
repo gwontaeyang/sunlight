@@ -1,7 +1,7 @@
 // Live CLI call ledger (PLAN_M2 D25, BRIEF_S S6b v3.4). Owner: supervisor — frozen.
 //
-// With SP_LIVE_LEDGER=<dir> every real `claude` child is spawned only inside guardLiveRun — called at the one spawn
-// site (claudeCli.ts runChild) — after a reservation in the ledger directory. Without the variable nothing here
+// With SP_LIVE_LEDGER=<dir> every real `claude` child is spawned only inside guardLiveRun — reached from the one spawn
+// site (claudeCli.ts runChild) through ../liveCheckHook.ts — after a reservation in the ledger directory. Without the variable nothing here
 // touches a file and every call passes through (normal use, mock runs, unit tests).
 //
 // STOP POLICY: "STOP_REQUESTED가 생긴 뒤에 lock을 잡는 호출은 spawn 0. 그 순간 이미 lock 안에서 확인을 마친 호출(lock이
@@ -38,7 +38,7 @@ import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { RateLimitInfo } from '@study-paper/shared/contracts/domain';
 import { ModelAlias, type TaskId } from '@study-paper/shared/contracts/tasks';
-import type { LlmEvent } from './adapter';
+import type { LlmEvent } from '../llm/adapter';
 
 export const LiveCapsSchema = z.strictObject({
   total: z.number().int().min(0),
@@ -295,7 +295,7 @@ const retries = new Map<string, NodeJS.Timeout>();
 const failedStops = new Map<string, string>();
 let lifecycleSignal: AbortSignal | undefined;
 
-/** index.ts binds the server lifecycle: pending STOP confirmation retries end when it aborts. */
+/** checks.ts binds the server lifecycle: pending STOP confirmation retries end when it aborts. */
 export function bindLiveLedgerLifecycle(signal: AbortSignal): void {
   lifecycleSignal = signal;
   signal.addEventListener(
