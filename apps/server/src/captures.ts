@@ -21,7 +21,7 @@
 // fsync, close or rename removes the .capture.part file and throws: no final file, so the caller never inserts a row.
 import { randomUUID, createHash } from 'node:crypto';
 import { existsSync, fstatSync, fsyncSync, mkdirSync, openSync, closeSync, renameSync, rmSync, writeSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join } from 'node:path';
 import { LIMITS } from '@study-paper/shared/contracts/api';
 import { inspectPng } from '@study-paper/shared/image/png';
 import type { Sqlite } from './db/client';
@@ -57,6 +57,12 @@ export interface StoreCaptureOptions {
 }
 
 const CAPTURE_MIME = 'image/png';
+
+/** Older Windows builds stored native separators. Restore validates those rows before calling this on staging. */
+export function normalizeCapturePaths(sqlite: Sqlite): void {
+  sqlite.prepare(`UPDATE files SET relPath = replace(relPath, char(92), '/')
+                  WHERE kind = 'capture' AND instr(relPath, char(92)) > 0`).run();
+}
 
 /** Writes all of `data` to `fd`, advancing by each returned count; 0 (no progress) or an impossible count throws. */
 function writeAll(fd: number, data: Buffer, write: CaptureWriteFn): void {
@@ -117,7 +123,7 @@ export function storeCapture(deps: CaptureDeps, paperId: string, base64: string,
     throw e;
   }
 
-  const relPath = relative(deps.paths.root, dest);
+  const relPath = `papers/${paperId}/captures/${fileId}.png`;
   return {
     fileId,
     sha256,

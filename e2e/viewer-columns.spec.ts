@@ -1,7 +1,7 @@
 // Two-column page (review demo item: a citation flash in KISS-ICP's left column ran into the right column).
-// Cause: pdf.js sizes each text-layer span from a canvas measurement made with lang="" while the span inherited
-// <html lang="ko">, so Chrome drew it in another `sans-serif`/`serif` font and the span came out wider than its
-// glyphs. The viewer element now carries the canvas language (PdfReader.matchTextLayerLang).
+// Without a PDF /Lang, pdf.js measures text on a canvas with lang="". In Korean Chrome on Windows an empty
+// DOM language selects different generic fonts from that canvas. PdfReader.matchTextLayerLang defaults the
+// viewer to English so the spans align with the measured glyphs.
 // The seeded paper's PDF request is answered with a generated two-column PDF (pdf-lib, standard Times font):
 // left and right column lines share baselines, the left column is drawn first (like LaTeX output).
 import { PDFDocument, StandardFonts } from 'pdf-lib';
@@ -39,8 +39,9 @@ interface Layout {
   rightLeft: number;
 }
 
-async function twoColumnPdf(): Promise<Layout> {
+async function twoColumnPdf(language?: string): Promise<Layout> {
   const doc = await PDFDocument.create();
+  if (language) doc.setLanguage(language);
   const page = doc.addPage([PAGE_W, PAGE_H]);
   const font = await doc.embedFont(StandardFonts.TimesRoman);
   let widest = 0;
@@ -102,10 +103,41 @@ test('two columns: text-layer spans end where their glyphs end, and a citation f
   expect(parts[2]!.r).toBeLessThan(lineOf(LEFT[4]!).r - 0.005);
 });
 
-test('the viewer element carries the measuring language, the UI around it keeps Korean', async ({ page }) => {
+test('without /Lang the viewer matches canvas font widths and the surrounding UI keeps Korean', async ({ page }) => {
   const layout = await twoColumnPdf();
   await openTwoColumn(page, layout.pdf);
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('ko');
-  expect(await page.locator('.pdfViewer').getAttribute('lang')).toBe('');
+  const viewer = page.locator('.pdfViewer');
+  await expect(viewer).toHaveAttribute('lang', 'en');
   expect(await page.evaluate(() => document.querySelector('[data-reader-chrome]')?.closest('[lang]')?.getAttribute('lang'))).toBe('ko');
+
+  const widths = await viewer.evaluate((el, text) => {
+    const canvas = document.createElement('canvas');
+    canvas.lang = ''; // pdf.js TextLayer's measuring canvas for this PDF
+    canvas.hidden = true;
+    document.body.append(canvas);
+    const span = document.createElement('span');
+    span.style.cssText = 'position:fixed;visibility:hidden;white-space:pre;letter-spacing:normal;word-spacing:normal';
+    span.textContent = text;
+    el.append(span); // inherit the actual viewer language without pdf.js scaling the probe
+    try {
+      const ctx = canvas.getContext('2d')!;
+      return ['serif', 'sans-serif', 'monospace'].map((family) => {
+        ctx.font = span.style.font = `100px ${family}`;
+        return { family, measured: ctx.measureText(text).width, drawn: span.getBoundingClientRect().width };
+      });
+    } finally {
+      span.remove();
+      canvas.remove();
+    }
+  }, LEFT[0]);
+  for (const { family, drawn, measured } of widths) {
+    expect(Math.abs(drawn / measured - 1), `${family}: DOM ${drawn}, canvas ${measured}`).toBeLessThan(0.005);
+  }
+});
+
+test('the viewer preserves an explicit PDF /Lang', async ({ page }) => {
+  const layout = await twoColumnPdf('fr-FR');
+  await openTwoColumn(page, layout.pdf);
+  await expect(page.locator('.pdfViewer')).toHaveAttribute('lang', 'fr-FR');
 });

@@ -38,6 +38,10 @@ export function SettingsPage() {
   const [limit, setLimit] = useState<string | null>(null);
   const data = settings.data;
   const selected = { ...data?.settings, ...pending };
+  // Show the confirmed status while act() refreshes availability. On Windows the rename
+  // changes the directory timestamp, so that refresh may need another ACL inspection.
+  const showCredential = (credential: NonNullable<typeof data>['credential']) =>
+    query.setQueryData<typeof data>(['settings'], current => current && { ...current, credential });
   async function act(fn: () => Promise<string>) {
     if (busy) return;
     setBusy(true);
@@ -69,7 +73,7 @@ export function SettingsPage() {
     const key = field.value;
     field.value = '';
     void act(async () => {
-      await api.call('settings.secret.put', { body: { key } });
+      showCredential(await api.call('settings.secret.put', { body: { key } }));
       return '이 기기에 키를 저장했습니다.';
     });
   };
@@ -184,7 +188,7 @@ export function SettingsPage() {
                   className={button}
                   onClick={() =>
                     void act(async () => {
-                      await api.call('settings.secret.delete');
+                      showCredential(await api.call('settings.secret.delete'));
                       return '저장한 키를 삭제했습니다.';
                     })
                   }

@@ -34,7 +34,9 @@ npm run start:user -- --user-data
 
 ### Windows (네이티브)
 
-Windows 네이티브 지원은 새로 추가되었습니다 — **테스트 참여를 환영하며, 아직 Windows에서 충분히 검증되지는 않았습니다.** 문제가 생기면 아래 WSL에서 Linux 방식 그대로 쓸 수 있습니다.
+**Windows 11 Home x64에서 테스트했습니다.** Node.js 22.23.5와 한국어 Chrome 159 환경에서 배포용 빌드와 브라우저 테스트 8개가 모두 통과했습니다. PDF 글자 선택과 인용 링크를 확인했고, 테스트 키와 모의 서버로 API 키 저장·삭제를 검증했습니다. PNG 캡처가 있는 Windows DB 백업은 새 버전과 구버전 모두 복원했습니다.
+
+캡처 경로에 역슬래시가 남아 있는 구버전 **전체 스냅샷**은 여전히 검증에 실패합니다. 관련 서버 테스트 84개 중 80개가 통과했습니다. POSIX 권한과 Windows 파일 잠금 관련 3개는 수정 전에도 실패했고, 1개는 Linux 전용입니다. Windows에서 Linux 방식으로 설치하려면 [Windows (WSL)](#windows-wsl)을 참고하세요.
 
 [Node.js Windows 설치 파일](https://nodejs.org/en/download/)(`.msi`)을 Node.js 22 또는 24 버전으로 설치하세요([.nvmrc](.nvmrc)의 버전이 권장값입니다). 저장소는 [Git for Windows](https://git-scm.com/download/win)로 clone하거나 ZIP으로 받아 풀면 됩니다. Sunlight 폴더에서 **PowerShell**로 실행하세요.
 

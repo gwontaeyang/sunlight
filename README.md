@@ -34,7 +34,9 @@ Use **서지 가져오기** in the library to import a UTF-8 `.ris` or `.bib` (B
 
 ### Windows (native)
 
-Native Windows support is new — **community testing is welcome, and it is not yet broadly verified on Windows.** If something misbehaves, the Linux steps also work inside WSL (below).
+**Tested on Windows 11 Home x64** with Node.js 22.23.5 and Chrome 159 set to Korean. The production build and all eight targeted browser tests passed. We verified PDF text selection, citation links, and local API key storage using a test key and a simulated provider. We also restored both new and older Windows database backups containing PNG captures.
+
+Older **full snapshots** with backslashes in capture paths still fail validation. Of 84 targeted server tests, 80 passed, three also failed on the baseline commit (POSIX permissions and Windows file locking), and one runs only on Linux. For the Linux setup on Windows, see [Windows (WSL)](#windows-wsl).
 
 Install the [Node.js Windows installer](https://nodejs.org/en/download/) (`.msi`) for Node.js 22 or 24 (the version in [.nvmrc](.nvmrc) is the recommended one). Clone the repository with [Git for Windows](https://git-scm.com/download/win) or download and extract the ZIP. From the Sunlight folder, run this in **PowerShell**:
 

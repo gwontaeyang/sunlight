@@ -62,6 +62,28 @@ describe('startupRecovery M2', () => {
     expect((all(s, `SELECT count(*) AS n FROM files WHERE kind != 'capture'`)[0] as { n: number }).n).toBe(3);
   });
 
+  it('② normalizes legacy Windows paths before orphan cleanup, only for captures, on any OS', async () => {
+    const s = await server();
+    const { sqlite, paths } = s.deps;
+    const png = makeTestPng({ width: 10, height: 10 });
+    mkdirSync(paths.capturesDir(SEED_PAPER_ID));
+    for (const id of ['kept', 'orphan']) {
+      writeFileSync(paths.captureFile(SEED_PAPER_ID, id), png);
+      run(s, `INSERT INTO files (id, paperId, kind, relPath, sha256, bytes, mime, createdAt) VALUES (?, ?, 'capture', ?, 'x', ?, 'image/png', 1)`,
+        id, SEED_PAPER_ID, `papers\\${SEED_PAPER_ID}\\captures\\${id}.png`, png.length);
+    }
+    run(s, `INSERT INTO threads (id, paperId, kind, title, imageFileId, createdAt, updatedAt) VALUES ('ft', ?, 'figure', 'x', 'kept', 1, 1)`, SEED_PAPER_ID);
+    const pdf = `papers\\${SEED_PAPER_ID}\\paper.pdf`;
+    run(s, "UPDATE files SET relPath=? WHERE kind='pdf'", pdf);
+    for (const expectedOrphans of [1, 0]) {
+      expect(startupRecovery(sqlite, paths)).toMatchObject({ orphanCaptureRows: expectedOrphans, orphanCaptureFiles: 0 });
+      expect(all(s, "SELECT relPath FROM files WHERE kind='capture'")).toEqual([{ relPath: `papers/${SEED_PAPER_ID}/captures/kept.png` }]);
+      expect(all(s, "SELECT relPath FROM files WHERE kind='pdf'")).toEqual([{ relPath: pdf }]);
+      expect(existsSync(paths.captureFile(SEED_PAPER_ID, 'kept'))).toBe(true);
+      expect(existsSync(paths.captureFile(SEED_PAPER_ID, 'orphan'))).toBe(false);
+    }
+  });
+
   it('③ a running upgrade_structure job → interrupted; papers.ingestStatus is not changed by it', async () => {
     const s = await server();
     run(s, `INSERT INTO jobs (id, kind, paperId, status, stepsJson, createdAt, updatedAt) VALUES ('j', 'upgrade_structure', ?, 'running', '[{"step":"html","status":"running"}]', 1, 1)`, SEED_PAPER_ID);

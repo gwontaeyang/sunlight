@@ -114,16 +114,13 @@ export function PdfReader({ paperId, initialPosition = null }: { paperId: string
 }
 
 /**
- * pdf.js sizes every text-layer span (--scale-x) from a width measured on a hidden canvas whose `lang` is the
- * PDF's language or "" — while the span inherits `lang` from the page (<html lang="ko">). Chrome resolves the
- * generic font (`sans-serif`, `serif`) per language, so the span was drawn in another font than the one measured
- * and came out 4–8 % too wide: selection, highlight and citation-flash rects ran past the glyphs, into the next
- * column of a two-column paper. Giving the viewer element the same language as the canvas ("" unless pdf.js sets
- * the PDF's /Lang there itself) makes the measured and the drawn font the same. Only `.pdfViewer` gets it: the
- * Korean UI around it (toolbar, tips) keeps `ko`.
+ * Without a PDF /Lang, pdf.js measures text on a canvas with lang="". In Korean Chrome on Windows that canvas
+ * uses the default Latin fonts, while DOM spans with lang="" use the browser UI language's generic fonts.
+ * The width mismatch shifts selections and citation links. Use English on .pdfViewer to match the canvas,
+ * preserving any /Lang set by pdf.js and leaving the surrounding Korean UI alone.
  */
 export function matchTextLayerLang(viewerEl: Element | null | undefined) {
-  if (viewerEl && !viewerEl.hasAttribute('lang')) viewerEl.setAttribute('lang', '');
+  if (viewerEl && !viewerEl.hasAttribute('lang')) viewerEl.setAttribute('lang', 'en');
 }
 
 /** pdf.js PDFViewer as used by the reader (positions + its event bus). */
