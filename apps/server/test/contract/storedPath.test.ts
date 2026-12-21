@@ -17,10 +17,14 @@ describe('stored paper paths', () => {
   });
 
   it('no writer builds the path by hand', () => {
-    expect(files.filter((f) => f.code.includes('`papers/${')).map((f) => f.rel)).toEqual([]);
-    const writers = files.filter((f) => /recordFile\(|insert\(files\)/.test(f.code)).map((f) => f.rel);
     // ingest/files.ts only declares recordFile and stores what it is given
-    expect(writers.sort()).toEqual(['captures.ts', 'dev/seedFixture.ts', 'ingest/files.ts', 'ingest/pipeline.ts', 'ingest/structureStore.ts', 'ingest/upload.ts']);
-    for (const w of writers.filter((f) => f !== 'ingest/files.ts')) expect(files.find((f) => f.rel === w)!.code, w).toContain('storedPaperPath(');
+    const writes = (code: string) => code.match(/\brecordFile\(|\binsert\(files\)/g)?.length ?? 0;
+    const writers = files.filter((f) => writes(f.code) > 0 && f.rel !== 'ingest/files.ts');
+    expect(writers.map((f) => f.rel).sort()).toEqual(['captures.ts', 'dev/seedFixture.ts', 'ingest/pipeline.ts', 'ingest/structureStore.ts', 'ingest/upload.ts']);
+    for (const { rel, code } of writers) {
+      const values = [...code.matchAll(/\b(?:relPath:|(?:const|let) relPath =)\s*([^\n;]*)/g)].map((m) => m[1]!);
+      expect(values, rel).toHaveLength(writes(code));
+      for (const v of values) expect(v, rel).toMatch(/^storedPaperPath\(/);
+    }
   });
 });
