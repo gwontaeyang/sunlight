@@ -70,7 +70,8 @@ describe('backup before migration (PLAN 6, db.backup.test)', () => {
     expect(err).toBeInstanceOf(MigrationError);
     const backupPath = (err as MigrationError).backupPath!;
     expect(existsSync(backupPath)).toBe(true);
-    expect((err as Error).message).toContain('npm run db:restore --');
+    expect((err as Error).message).toContain(process.platform === 'win32'
+      ? 'Restore in PowerShell: npm.cmd run db:restore --' : 'Restore with: npm run db:restore --');
     // Original unchanged: rows present, partial DDL rolled back, still 8 applied migrations.
     expect(rowCount(sqlite, `SELECT count(*) AS n FROM papers WHERE id='p-latest'`)).toBe(1);
     expect((sqlite.prepare(`SELECT name FROM pragma_table_info('papers') WHERE name='willRollBack'`).all() as unknown[]).length).toBe(0);

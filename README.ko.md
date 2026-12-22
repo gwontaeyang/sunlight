@@ -54,6 +54,10 @@ npm.cmd run build
 npm.cmd run start:user -- --user-data
 ```
 
+마이그레이션에 실패하면 화면에 나온 복원 명령을 **PowerShell**에 붙여 넣으세요. 명령 프롬프트에서 앱을 시작했더라도 복원 경로의 작은따옴표는 PowerShell 문법을 따릅니다.
+
+전체 스냅샷 도구를 쓸 때는 Windows에서 `npm run data:snapshot`이 사용하는 POSIX 셸의 `exec`를 실행할 수 없으므로 Node로 직접 실행하세요. 예를 들어 `node --import tsx scripts/data-snapshot.ts verify --snapshot "스냅샷 폴더 경로"`로 검증할 수 있습니다.
+
 논문·노트·설정은 `%APPDATA%\Sunlight`에 쌓입니다(그 옆에 `study_paper-config\`, `study_paper-secrets\`). DB 엔진(better-sqlite3)은 64비트 Windows용 미리 빌드된 바이너리를 함께 배포하므로, 일반적인 설치에는 컴파일러가 필요 없습니다. `npm ci`가 SQLite 네이티브 모듈을 불러오지 못한다고 할 때만(흔치 않은 Node·CPU 아키텍처 조합) **[Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/)**의 “C++를 사용한 데스크톱 개발” 워크로드를 설치하고 `npm ci`를 다시 실행하세요.
 
 Claude Code 구독을 선택하면 Sunlight가 PATH에서 `claude.exe`를 찾습니다. 다른 위치에 설치했다면 실행 전에 PowerShell에서 `$env:SP_CLAUDE_BIN`에 실행 파일의 전체 경로를 지정하세요. 여러 줄 프롬프트를 전달할 때는 `claude.exe`를 권장합니다. `.cmd`와 `.bat` 실행기는 Windows 명령 셸을 거칩니다.

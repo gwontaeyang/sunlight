@@ -123,7 +123,8 @@ export async function migrateWithBackup(
   try {
     drizzleMigrate(drizzle(sqlite), { migrationsFolder, migrationsTable: MIGRATIONS_TABLE });
   } catch (e) {
-    const restore = backupPath ? ` Restore with: ${restoreCommand(backupPath, opts.userLauncher)}` : '';
+    const hint = process.platform === 'win32' ? 'Restore in PowerShell' : 'Restore with';
+    const restore = backupPath ? ` ${hint}: ${restoreCommand(backupPath, opts.userLauncher)}` : '';
     throw new MigrationError(`migration failed: ${(e as Error).message}.${restore}`, backupPath);
   }
   return { applied: pending.map((p) => p.tag), backupPath };

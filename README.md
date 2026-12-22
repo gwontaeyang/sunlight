@@ -54,6 +54,10 @@ npm.cmd run build
 npm.cmd run start:user -- --user-data
 ```
 
+If a migration fails, paste the printed recovery command into **PowerShell**. The command uses PowerShell quoting even if you launched the app from Command Prompt.
+
+For full snapshots on Windows, run the tool directly with Node. The `npm run data:snapshot` shortcut uses the POSIX shell's `exec` command. To verify a snapshot, run `node --import tsx scripts/data-snapshot.ts verify --snapshot "path to snapshot folder"`.
+
 Your papers, notes and settings live in `%APPDATA%\Sunlight` (next to it, `study_paper-config\` and `study_paper-secrets\`). The database engine (better-sqlite3) ships a prebuilt binary for 64-bit Windows, so no compiler is needed for a normal install. Only if `npm ci` reports it cannot load the SQLite native module (an unusual Node or CPU-architecture combination) install the **[Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/)** with the “Desktop development with C++” workload and run `npm ci` again.
 
 For Claude Code subscription mode, Sunlight looks for `claude.exe` on your PATH. You can also set `$env:SP_CLAUDE_BIN` to the full path of the executable before starting Sunlight. Prefer the native executable for multi-line prompts. A `.cmd` or `.bat` launcher passes arguments through the Windows command shell.
