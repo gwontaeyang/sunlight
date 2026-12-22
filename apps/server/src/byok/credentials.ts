@@ -1,4 +1,5 @@
 import {
+  type BigIntStats,
   constants,
   closeSync,
   existsSync,
@@ -24,6 +25,9 @@ type Env = Record<string, string | undefined>;
 type Stored = { generation: string; updatedAt: number; key: string | null };
 const unsafe = () => new Error('credential storage is unavailable');
 const missing = (err: unknown) => (err as NodeJS.ErrnoException)?.code === 'ENOENT';
+// NTFS updates change time on a DACL edit even when the contents and write time stay the same.
+const sameEntry = (a: BigIntStats, b: BigIntStats) =>
+  a.dev === b.dev && a.ino === b.ino && a.ctimeNs === b.ctimeNs && a.mtimeNs === b.mtimeNs && a.size === b.size;
 // O_NOFOLLOW / O_NONBLOCK / O_DIRECTORY do not exist on win32 (undefined → NaN in a bitwise OR); fall back to 0 there.
 // On POSIX they keep their real values, so the open flags are byte-identical to before.
 const O_NOFOLLOW = constants.O_NOFOLLOW ?? 0;
@@ -53,11 +57,37 @@ export function credentialDirectory(env: Env, userLauncher: boolean): string {
 
 export class CredentialStore {
   private listeners = new Set<() => void>();
+  // Only the directory and installed file are cached. Never cache key contents or temporary paths.
+  private readonly verified = new Map<string, BigIntStats>();
   constructor(readonly dir: string, private readonly windowsAcl = isWindows() ? verifyCredentialAcl : undefined) {}
-  private ensureDir() {
+  private checkDirPath() {
     if (!pathEquals(existingRealpath(this.dir), this.dir)) throw this.windowsAcl ? new CredentialAclError() : unsafe();
+  }
+  private checkAcl(path: string, kind: 'directory' | 'file'): BigIntStats {
+    try {
+      const before = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (kind === 'file' ? !before?.isFile() || before.nlink !== 1n : before && !before.isDirectory())
+        throw new CredentialAclError();
+      const cached = this.verified.get(path);
+      if (cached && before && sameEntry(cached, before)) return before;
+      this.windowsAcl!(path, kind);
+      const after = lstatSync(path, { bigint: true });
+      // The directory inspector may create a missing directory. Only reuse proofs for stable entries.
+      if (before && !sameEntry(before, after)) throw new CredentialAclError();
+      if (kind === 'directory' ? !after.isDirectory() : !after.isFile() || after.nlink !== 1n)
+        throw new CredentialAclError();
+      if (before) this.verified.set(path, after);
+      else this.verified.delete(path);
+      return after;
+    } catch {
+      this.verified.delete(path);
+      throw new CredentialAclError();
+    }
+  }
+  private ensureDir() {
+    this.checkDirPath();
     if (this.windowsAcl) {
-      this.windowsAcl(this.dir, 'directory');
+      this.checkAcl(this.dir, 'directory');
       return;
     }
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
@@ -66,14 +96,19 @@ export class CredentialStore {
     if (st.uid !== process.getuid?.() || (st.mode & 0o777) !== 0o700) throw unsafe();
   }
   read(): Stored | null {
-    this.ensureDir();
+    if (!this.windowsAcl) this.ensureDir();
+    let verifiedFile: BigIntStats | undefined;
     let fd: number;
     try {
       const target = join(this.dir, 'anthropic.json');
       if (this.windowsAcl) {
-        const entry = lstatSync(target);
-        if (!entry.isFile() || entry.nlink !== 1) throw new CredentialAclError();
-        this.windowsAcl(target, 'file');
+        this.checkDirPath();
+        if (!lstatSync(target, { throwIfNoEntry: false })) {
+          this.verified.delete(target);
+          return null;
+        }
+        this.checkAcl(this.dir, 'directory');
+        verifiedFile = this.checkAcl(target, 'file');
       }
       fd = openSync(target, constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     } catch (e) {
@@ -82,6 +117,7 @@ export class CredentialStore {
       throw unsafe();
     }
     try {
+      if (verifiedFile && !sameEntry(verifiedFile, fstatSync(fd, { bigint: true }))) throw new CredentialAclError();
       const st = fstatSync(fd);
       // win32: no POSIX uid/mode, but the single-hard-link and size checks still hold, and O_NOFOLLOW is unavailable.
       if (!st.isFile() || st.size > 2048 || st.nlink !== 1 || (!isWindows() && (st.uid !== process.getuid?.() || (st.mode & 0o777) !== 0o600)))
@@ -94,7 +130,8 @@ export class CredentialStore {
       )
         throw unsafe();
       return { generation: v.generation, updatedAt: v.updatedAt, key: v.key };
-    } catch {
+    } catch (error) {
+      if (error instanceof CredentialAclError) throw error;
       throw unsafe();
     } finally {
       closeSync(fd);
@@ -112,6 +149,7 @@ export class CredentialStore {
   }
   change(key: string | null) {
     if (key !== null && !PutSecretRequest.safeParse({ key }).success) throw new Error('invalid inference credential');
+    if (this.windowsAcl) this.ensureDir(); // A missing key no longer creates or verifies its directory on read.
     this.read(); // Validate any existing destination before replacing it.
     const target = join(this.dir, 'anthropic.json');
     const tmp = join(this.dir, '.anthropic-' + process.pid + '-' + randomUUID() + '.tmp');
@@ -127,8 +165,9 @@ export class CredentialStore {
         closeSync(fd);
       }
       renameSync(tmp, target);
+      this.verified.delete(target);
       try {
-        this.windowsAcl?.(target, 'file');
+        if (this.windowsAcl) this.checkAcl(target, 'file');
       } catch (error) {
         rmSync(target, { force: true });
         throw error;
@@ -154,6 +193,7 @@ export class CredentialStore {
     return { keyConfigured: next.key !== null, generation: next.generation, updatedAt: next.updatedAt };
   }
   recoverTemps() {
+    if (this.windowsAcl && !existsSync(this.dir)) return;
     try {
       this.ensureDir();
     } catch (error) {

@@ -10,7 +10,8 @@
 //    (resultRetention.suggestionExpiryCutoff — the same boundary as the use-time decision) or lost their paper
 //    (paperId NULL) are cleared. Rows stay; no limit.
 import { existsSync, readdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
+import { normalizeCapturePaths } from './captures';
 import type { Sqlite } from './db/client';
 import { CITATION_OWNER_TABLES } from './db/schema';
 import type { DataPaths } from './paths';
@@ -71,6 +72,7 @@ export function startupRecovery(sqlite: Sqlite, paths: DataPaths, now = Date.now
       orphanCitations += run(`DELETE FROM citations WHERE ownerType=? AND ownerId NOT IN (SELECT id FROM ${table})`, ownerType);
     }
     orphanCitations += run(`DELETE FROM citations WHERE ownerType NOT IN (${Object.keys(CITATION_OWNER_TABLES).map(() => '?').join(',')})`, ...Object.keys(CITATION_OWNER_TABLES));
+    normalizeCapturePaths(sqlite);
     // ② capture rows nothing references (a crash between storeCapture's row and its owner, or an owner deleted).
     const orphanCaptures = sqlite
       .prepare(
@@ -85,7 +87,7 @@ export function startupRecovery(sqlite: Sqlite, paths: DataPaths, now = Date.now
   })();
   for (const f of captureFilesToRemove) {
     // relPath is papers/<id>/captures/<fileId>.png; never follow a path outside the data dir.
-    if (f.startsWith(paths.papersDir + '/')) rmSync(f, { force: true });
+    if (f.startsWith(paths.papersDir + sep)) rmSync(f, { force: true });
   }
   // PNGs in captures/ without a files row.
   let orphanCaptureFiles = 0;

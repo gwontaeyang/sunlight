@@ -4,7 +4,8 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { openSqlite, type Sqlite } from '../../src/db/client';
+import { storeCapture } from '../../src/captures';
+import { openSqlite, toDrizzle, type Sqlite } from '../../src/db/client';
 import { BackupError, backupDatabase } from '../../src/db/backup';
 import { MigrationError, migrateWithBackup, pendingMigrations } from '../../src/db/migrate';
 import { recoverInterruptedRestore, RestoreError, restoreBackup } from '../../src/db/restore';
@@ -14,6 +15,7 @@ import { monthUsage, utcMonth } from '../../src/byok/billing';
 import { acquireInstanceLock } from '../../src/instanceLock';
 import { dataPaths, ensureDataDirs } from '../../src/paths';
 import { migrationsWithExtra } from '../helpers/migrations';
+import { makeTestPngBase64 } from '../helpers/png';
 import { tempDir } from '../helpers/tmp';
 
 /** DB at v1 whose newest rows are only in the -wal file (auto-checkpoint disabled). */
@@ -170,6 +172,67 @@ describe('backup before migration (PLAN 6, db.backup.test)', () => {
         expect(afterUndo.prepare('SELECT sha256 FROM files WHERE relPath=?').pluck().get(entry.rel)).toBe(entry.hash);
       }
     } finally { afterUndo.close(); }
+  });
+
+  it('restores Windows captures from both a standalone backup and its undo set, normalizing only staging', async () => {
+    const { paths, sqlite } = await walOnlyDb();
+    mkdirSync(paths.paperDir('p-latest'));
+    const png = makeTestPngBase64({ width: 20, height: 10 });
+    const capture = storeCapture({ paths, sqlite }, 'p-latest', png);
+    const canonical = `papers/p-latest/captures/${capture.fileId}.png`;
+    const legacy = canonical.replaceAll('/', '\\');
+    toDrizzle(sqlite).transaction((tx) => capture.insertRow(tx));
+    sqlite.prepare('UPDATE files SET relPath=? WHERE id=?').run(legacy, capture.fileId);
+    sqlite.prepare("UPDATE threads SET imageFileId=? WHERE id='t-latest'").run(capture.fileId);
+    const backup = await backupDatabase(sqlite, paths.backupsDir, 'windows');
+    const original = readFileSync(backup);
+    sqlite.prepare("UPDATE papers SET title='After' WHERE id='p-latest'").run();
+    sqlite.close();
+
+    const check = (title: string) => {
+      const db = openSqlite(paths.dbFile, { readonly: true });
+      try {
+        expect(db.prepare('SELECT title FROM papers').pluck().get()).toBe(title);
+        expect(db.prepare('SELECT relPath FROM files JOIN threads ON files.id=threads.imageFileId').pluck().get()).toBe(canonical);
+        expect(readFileSync(join(paths.root, canonical)).toString('base64')).toBe(png);
+      } finally { db.close(); }
+    };
+    const { movedTo } = await restoreBackup(paths, backup);
+    check('Latest');
+    expect(readFileSync(backup).equals(original)).toBe(true);
+    await restoreBackup(paths, join(movedTo, basename(paths.dbFile)));
+    check('After');
+  });
+
+  it('still rejects non-capture, mismatched, mixed, and unsafe backup paths before swapping data', async () => {
+    const { root, paths, sqlite } = await walOnlyDb();
+    const backup = join(root, 'invalid.sqlite');
+    await sqlite.backup(backup);
+    sqlite.close();
+    const id = '00000000-0000-4000-8000-000000000123';
+    const legacy = `papers\\p-latest\\captures\\${id}.png`;
+    for (const [kind, fileId, rel] of [
+      ['pdf', id, legacy],
+      ['capture', id, legacy.replace('p-latest', 'other')],
+      ['capture', id, legacy.replace('123.png', '124.png')],
+      ['capture', 'bad', legacy.replace(id, 'bad')],
+      ['capture', id, legacy.replace('captures', 'other')],
+      ['capture', id, legacy.replace('\\captures', '/captures')],
+      ['capture', id, legacy.replace('captures', '..')],
+      ['capture', id, 'papers/p-latest/../bad.png'],
+      ['capture', id, 'papers/p-latest/captures/C:bad.png'],
+      ['capture', id, 'papers/p-latest/captures/bad\\name.png'],
+    ]) {
+      const db = openSqlite(backup);
+      try {
+        db.exec('DELETE FROM files');
+        db.prepare("INSERT INTO files (id,paperId,kind,relPath,sha256,bytes,mime,createdAt) VALUES(?,'p-latest',?,?,'x',1,'image/png',1)").run(fileId, kind, rel);
+      } finally { db.close(); }
+      await expect(restoreBackup(paths, backup), rel).rejects.toThrow('invalid paper file path in the backup database');
+    }
+    expect(rowCountOf(paths.dbFile, 'SELECT count(*) AS n FROM files')).toBe(0);
+    expect(readdirSync(paths.backupsDir)).toEqual([]);
+    expect(readdirSync(paths.tmpDir)).toEqual([]);
   });
 
   it('refuses a standalone database with a different same-length PDF before the live database or files are moved', async () => {
