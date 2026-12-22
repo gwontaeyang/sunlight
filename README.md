@@ -66,6 +66,47 @@ For Claude Code subscription mode, Sunlight looks for `claude.exe` on your PATH.
 
 Follow the Linux quick start inside your **WSL** distribution, then open the printed `http://127.0.0.1:…` address in your Windows browser.
 
+### macOS (not yet tested)
+
+Nobody has run Sunlight on a Mac yet. It takes the same code path as Linux, and the database engine (better-sqlite3) ships prebuilt binaries for Apple Silicon and Intel Macs, so it should work, but this is unverified. If you try it, please follow [Checking Sunlight on a Mac](#checking-sunlight-on-a-mac) and report what you find.
+
+Install Node.js 22 or 24 with the macOS installer (`.pkg`) from [nodejs.org](https://nodejs.org/en/download/), or with nvm. Then clone the repository and start the app in Terminal. If Apple's Command Line Tools are missing, the first `git` command offers to install them.
+
+```sh
+git clone https://github.com/gwontaeyang/sunlight.git
+cd sunlight
+./start.sh
+```
+
+Open the printed `http://127.0.0.1:…` address; press **Control+C** in Terminal to stop. Your library lives where it does on Linux (see [Data and privacy](#data-and-privacy)). Finder hides `~/.local`: press **Shift+Command+G** and paste `~/.local/share/study_paper` to open it. For Claude Code subscription mode, Sunlight looks for `claude` on your PATH; if it is installed elsewhere, set `SP_CLAUDE_BIN` to its full path before starting.
+
+#### Checking Sunlight on a Mac
+
+Run these steps in the Sunlight folder after `./start.sh` has installed and built the app.
+
+1. Note the Mac's chip (Apple menu → **About This Mac**), the macOS version, and the output of `node --version` and `npm --version`.
+2. Run the automated checks. They use a scratch library inside the Sunlight folder and a simulated AI, so they don't touch your own library or call Claude. The browser tests need [Google Chrome](https://www.google.com/chrome/). Keep the output of any command that fails.
+
+   ```sh
+   export SP_DATA_DIR="$PWD/.sunlight-dev/data"
+   export SP_CONFIG_PATH="$PWD/.sunlight-dev/config/config.json"
+   export SP_SECRETS_DIR="$PWD/.sunlight-dev/secrets"
+   export SP_LLM=mock SP_NETWORK=off
+   npm run doctor
+   npm run typecheck
+   npm test
+   npm run test:e2e
+   ```
+
+3. Try the app by hand. Open a new Terminal window (so the variables above are not set) and run `./start.sh`.
+   - Import a paper by arXiv ID, and drop a local PDF into the library.
+   - Drag across a few lines of PDF text. The selection should cover exactly the words under the pointer. On Korean-language Windows it was shifted until we fixed it.
+   - Hold **Control** and drag around a figure. Sunlight checks only the Control key here, and on a Mac Control-click opens the context menu, so this is the step most likely to fail. Note what happens.
+   - Highlight a line and press **N** to leave a note. Stop with Control+C, start again, and check that the paper, highlight and note are still there.
+   - If you use Claude Code, choose **Claude Code 구독** under **설정** and ask about a selected line.
+   - If you like, repeat the reading steps in Safari.
+4. Open an issue at [github.com/gwontaeyang/sunlight/issues](https://github.com/gwontaeyang/sunlight/issues). Include the details from step 1, which checks passed or failed (with their output), and anything that looked wrong in step 3. A screenshot helps.
+
 ## Read a paper
 
 For a local PDF, Sunlight takes the title from its metadata or filename (you can edit it in the library). Embedded PDF bookmarks become the table of contents; without them, Sunlight looks for headings in the layout, and an image-only scan may have no outline or selectable text. For an uploaded PDF, quotes are checked against the text extracted from each page (an image-only scan has none to check), but equation deep reading is unavailable, and large documents use sampled text for AI context.

@@ -66,6 +66,47 @@ Claude Code 구독을 선택하면 Sunlight가 PATH에서 `claude.exe`를 찾습
 
 **WSL** 배포판 안에서 위의 Linux 빠른 시작 절차를 따른 뒤, 출력된 `http://127.0.0.1:…` 주소를 Windows 브라우저에서 여세요.
 
+### macOS (아직 테스트 전)
+
+아직 Mac에서 Sunlight를 실행해 본 적이 없습니다. Linux와 같은 코드 경로를 쓰고, DB 엔진(better-sqlite3)은 Apple Silicon과 Intel Mac용 미리 빌드된 바이너리를 함께 배포하므로 동작할 것으로 예상하지만 검증하지는 않았습니다. 직접 실행해 보신다면 [Mac에서 확인하기](#mac에서-확인하기)를 따라 결과를 알려 주세요.
+
+[nodejs.org](https://nodejs.org/en/download/)의 macOS 설치 파일(`.pkg`)이나 nvm으로 Node.js 22 또는 24를 설치하세요. 그다음 터미널에서 저장소를 clone하고 앱을 시작합니다. Apple Command Line Tools가 없으면 처음 `git`을 실행할 때 설치 창이 뜹니다.
+
+```sh
+git clone https://github.com/gwontaeyang/sunlight.git
+cd sunlight
+./start.sh
+```
+
+찍히는 `http://127.0.0.1:…` 주소를 열고, 끌 때는 터미널에서 **Control+C**를 누르세요. 서재는 Linux와 같은 위치에 저장됩니다([데이터와 개인정보](#데이터와-개인정보) 참고). Finder에서는 `~/.local`이 숨겨져 있으니 **Shift+Command+G**를 누르고 `~/.local/share/study_paper`를 붙여 넣어 여세요. Claude Code 구독을 선택하면 Sunlight가 PATH에서 `claude`를 찾습니다. 다른 위치에 설치했다면 시작 전에 `SP_CLAUDE_BIN`에 실행 파일의 전체 경로를 지정하세요.
+
+#### Mac에서 확인하기
+
+`./start.sh`로 설치와 빌드를 마친 뒤 Sunlight 폴더에서 아래 순서대로 진행하세요.
+
+1. Mac의 칩(Apple 메뉴 → **이 Mac에 관하여**), macOS 버전, `node --version`과 `npm --version`의 출력을 적어 두세요.
+2. 자동 검사를 실행하세요. Sunlight 폴더 안의 임시 서재와 모의 AI를 쓰므로 내 서재를 건드리거나 Claude를 호출하지 않습니다. 브라우저 테스트에는 [Google Chrome](https://www.google.com/chrome/)이 필요합니다. 실패한 명령이 있으면 그 출력을 저장해 두세요.
+
+   ```sh
+   export SP_DATA_DIR="$PWD/.sunlight-dev/data"
+   export SP_CONFIG_PATH="$PWD/.sunlight-dev/config/config.json"
+   export SP_SECRETS_DIR="$PWD/.sunlight-dev/secrets"
+   export SP_LLM=mock SP_NETWORK=off
+   npm run doctor
+   npm run typecheck
+   npm test
+   npm run test:e2e
+   ```
+
+3. 앱을 직접 써 보세요. 위 변수가 적용되지 않도록 새 터미널 창을 열고 `./start.sh`를 실행합니다.
+   - arXiv ID로 논문을 가져오고, 로컬 PDF도 서재에 끌어다 놓으세요.
+   - PDF 글자 몇 줄을 드래그하세요. 선택 영역이 포인터 아래 단어와 정확히 겹쳐야 합니다. 한국어 Windows에서는 수정 전까지 어긋났습니다.
+   - **Control**을 누른 채 그림 주변을 드래그하세요. 이 기능은 Control 키만 확인하는데, Mac에서는 Control+클릭이 우클릭 메뉴를 띄워서 가장 실패하기 쉬운 단계입니다. 어떻게 되는지 적어 주세요.
+   - 한 줄을 하이라이트하고 **N**을 눌러 노트를 남기세요. Control+C로 끄고 다시 시작한 뒤 논문·하이라이트·노트가 그대로 있는지 확인하세요.
+   - Claude Code를 쓴다면 **설정**에서 **Claude Code 구독**을 고르고 선택한 문장에 대해 물어보세요.
+   - 가능하면 Safari에서도 읽기 단계를 반복해 주세요.
+4. [github.com/gwontaeyang/sunlight/issues](https://github.com/gwontaeyang/sunlight/issues)에 이슈를 열어 주세요. 1번에서 적은 정보, 통과하거나 실패한 검사(출력 포함), 3번에서 이상했던 점을 적어 주시면 됩니다. 스크린샷이 있으면 더 좋습니다.
+
 ## 논문 한 편 읽기
 
 파일로 올린 논문은 PDF에 기록된 제목이나 파일명으로 표시됩니다(서재에서 고칠 수 있습니다). PDF에 내장된 책갈피가 있으면 목차로 쓰고, 없으면 배치에서 절 제목을 찾습니다. 스캔본은 목차나 선택할 글자가 없을 수 있습니다. 업로드한 PDF는 인용을 각 페이지에서 추출한 본문과 대조하지만(스캔본은 대조할 글자가 없을 수 있음) 수식 깊이 읽기는 제공하지 않으며, 큰 문서의 AI 설명에는 본문 일부를 발췌해 씁니다.
