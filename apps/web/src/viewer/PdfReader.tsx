@@ -7,88 +7,48 @@
 // restore and save (position.ts), the current section for the outline, focus carry-over (a pointerdown on the PDF
 // blurs a panel input so the shortcuts work again).
 import { useQueryClient } from '@tanstack/react-query';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { useLocation, useSearch } from 'wouter';
 import { useHistoryState } from 'wouter/use-browser-location';
 import { useSelectionQuestions } from '../review/SelectionQuestions';
-import type { HighlightDto, LastPositionDto, PaperDetailDto, StructureResponse } from '@study-paper/shared/contracts/api';
-import type { NormRect, ReaderActionKind } from '@study-paper/shared/contracts/domain';
-import type { CaptureSize } from '@study-paper/shared/image/capture';
-import { api, pdfSource } from '../api/client';
-import { qk } from '../api/queryKeys';
+import type { LastPositionDto, StructureResponse } from '@study-paper/shared/contracts/api';
+import { pdfSource } from '../api/client';
 import { useStructure } from '../api/structure';
-import { isE2e } from '../api/token';
 import { AI_UNSUPPORTED } from '../library/readiness';
 import { useReaderStore } from '../state/readerStore';
 import { PdfHighlighter, PdfLoader, useHighlightContainerContext } from '../vendor/pdf-highlighter';
-import type { PdfHighlighterUtils, PdfSelection, ViewportHighlight } from '../vendor/pdf-highlighter';
-import { CAPTURE_ERROR_TEXT, CAPTURE_SMALL_PX, CaptureError, captureArea, captureSizeFor } from './AreaCapture';
-import { normRectToCss, scaledToNormRect } from './coords';
-import { COLOR_VALUES, HIGHLIGHT_COLORS, readLastColor, toViewerHighlight, useHighlightMutations, useHighlights, writeLastColor, type ViewerHighlight } from './highlights';
-import { createNavigator } from './jump';
+import type { ViewportHighlight } from '../vendor/pdf-highlighter';
+import { CAPTURE_SMALL_PX } from './AreaCapture';
+import { normRectToCss } from './coords';
+import { COLOR_VALUES, HIGHLIGHT_COLORS, toViewerHighlight, useHighlightMutations, useHighlights, type ViewerHighlight } from './highlights';
 import { usePdfLinkLookup } from './ReferenceLinksContext';
 import { PdfLinkPreview } from './PdfLinkPreview';
-import { finishTextSearchJump, jumpToTextSearchHit, pendingTextSearchHit } from './searchJump';
-import { handleLinkClick, openExternal } from './links';
-import { cardPreviewEnabled, FloatingCardHost, type FloatingCardRequest } from './FloatingCard';
+import { openExternal } from './links';
+import { FloatingCardHost } from './FloatingCard';
 import { ReaderBarSlot } from './ReaderChrome';
-import { createPositionSaver, createPositionSlots, initialScale, POSITION_PUT_TIMEOUT_MS, readViewerPosition, restoreTarget, RestoreGate, scrollToViewerPosition, ZOOM_MAX, ZOOM_MIN, type PositionViewerLike } from './position';
-import { PositionStack, type StackPosition } from './positionStack';
-import { currentSectionAt, selectionSectionId } from './sections';
-import { SELECTION_NOTICES, selectionFromRange } from './selection';
-import { isEditable, useReaderShortcuts, type HighlightColorValue, type ReaderShortcutAction } from './shortcuts';
+import { isEditable, type HighlightColorValue } from './shortcuts';
+import { usePdfLinkClicks } from './usePdfLinkClicks';
+import { useReaderActions, type ReaderUi } from './useReaderActions';
+import { useReaderFrame } from './useReaderFrame';
+import { useReaderNavigation } from './useReaderNavigation';
+import { useReaderControls, useReaderPosition } from './useReaderPosition';
+import { useReaderSelection, type PendingArea } from './useReaderSelection';
 import { Icon } from '../ui/icons';
 import './reader.css';
 
-/**
- * The position save state of each paper, shared by the readers of that paper in this tab: PUTs go one at a time in
- * order, also across reader mounts, and a reader opened again starts from the newest place still being saved (m-M2-1,
- * C2-R1-01).
- */
-const positionSlots = createPositionSlots();
-const NOTICE_CONTEXT_NOT_READY = '색인 준비 중입니다. 설명은 준비가 끝난 뒤 쓸 수 있습니다.';
-const NOTICE_NOT_READABLE = 'PDF 본문을 아직 읽을 수 없습니다.';
-/** Current-section updates while scrolling (BRIEF_C C7). */
-export const SECTION_THROTTLE_MS = 200;
+export { matchTextLayerLang } from './useReaderFrame';
+export { SECTION_THROTTLE_MS } from './useReaderPosition';
+export { ACTION_NEEDS } from './useReaderActions';
 
-/** Selection-toolbar actions published to the panels (D). */
-type SelectionActionKind = Extract<ReaderActionKind, 'explain' | 'translate' | 'ask' | 'glossary' | 'note'>;
-/** What each action needs: translate → readable; explain / ask / glossary → the AI context; note → nothing. */
-export const ACTION_NEEDS: Record<SelectionActionKind, 'readable' | 'context' | 'none'> = { explain: 'context', ask: 'context', glossary: 'context', translate: 'readable', note: 'none' };
-
-/** A finished Ctrl+drag selection waiting for the capture menu. */
-interface PendingArea {
-  rect: NormRect;
-  size: CaptureSize;
-}
-
-interface ReaderUi {
-  highlights: readonly HighlightDto[];
-  busy: boolean;
-  area: PendingArea | null;
-  captureBusy: boolean;
-  explain(): void;
-  makeQuestions(): void;
-  act(kind: SelectionActionKind): void;
-  highlight(color: HighlightColorValue | 'last'): void;
-  capture(what: 'figure' | 'equation' | 'highlight'): void;
-  recolor(id: string, color: HighlightColorValue): void;
-  remove(id: string): void;
-}
 const ReaderUiContext = createContext<ReaderUi | null>(null);
 const useReaderUi = () => {
   const ui = useContext(ReaderUiContext);
   if (!ui) throw new Error('ReaderUiContext missing');
   return ui;
 };
-
-/** Exposes viewer internals to Playwright only (parity.spec.ts, reader.spec.ts): the page has <meta name="sp-e2e">. */
-function exposeForE2e(key: '__spViewer' | '__spReader', value: unknown) {
-  if (isE2e()) (window as unknown as Record<string, unknown>)[key] = value;
-}
 
 export function PdfReader({ paperId, initialPosition = null }: { paperId: string; initialPosition?: LastPositionDto | null }) {
   const source = useMemo(() => pdfSource(paperId), [paperId]);
@@ -113,46 +73,10 @@ export function PdfReader({ paperId, initialPosition = null }: { paperId: string
   );
 }
 
-/**
- * Without a PDF /Lang, pdf.js measures text on a canvas with lang="". In Korean Chrome on Windows that canvas
- * uses the default Latin fonts, while DOM spans with lang="" use the browser UI language's generic fonts.
- * The width mismatch shifts selections and citation links. Use English on .pdfViewer to match the canvas,
- * preserving any /Lang set by pdf.js and leaving the surrounding Korean UI alone.
- */
-export function matchTextLayerLang(viewerEl: Element | null | undefined) {
-  if (viewerEl && !viewerEl.hasAttribute('lang')) viewerEl.setAttribute('lang', 'en');
-}
-
-/** pdf.js PDFViewer as used by the reader (positions + its event bus). */
-type ReaderPdfViewer = PositionViewerLike & {
-  linkService: { goToDestination(name: string): Promise<void> };
-  currentScaleValue: string;
-  currentPageNumber: number;
-  scrollPageIntoView(o: { pageNumber: number }): void;
-  eventBus: { on(name: string, fn: (...a: unknown[]) => void): void; off(name: string, fn: (...a: unknown[]) => void): void };
-};
-
 function ReaderViewer({ paperId, pdfDocument, initialPosition }: { paperId: string; pdfDocument: PDFDocumentProxy; initialPosition: LastPositionDto | null }) {
-  const utilsRef = useRef<PdfHighlighterUtils | null>(null);
-  const frameRef = useRef<HTMLDivElement | null>(null);
-  // M3a: the floating card host (sibling of the PDF scroll container) and its preview switch (?sl-card=fixed).
-  const [frameEl, setFrameEl] = useState<HTMLDivElement | null>(null);
-  const setFrame = useCallback((el: HTMLDivElement | null) => {
-    frameRef.current = el;
-    setFrameEl(el);
-  }, []);
-  const [cardPreview] = useState(() => cardPreviewEnabled());
-  const [cardReq, setCardReq] = useState<FloatingCardRequest | null>(null);
-  const cardSeq = useRef(0);
-  useEffect(() => {
-    const el = frameRef.current?.querySelector('.pdfViewer');
-    if (!el) return;
-    matchTextLayerLang(el);
-    // PDFViewer.setDocument() removes `lang` again (and may set the PDF's own): re-apply whenever it is removed.
-    const mo = new MutationObserver(() => matchTextLayerLang(el));
-    mo.observe(el, { attributes: true, attributeFilter: ['lang'] });
-    return () => mo.disconnect();
-  }, []);
+  const frame = useReaderFrame();
+  const { frameRef, frameEl, setFrame, utilsRef, viewer, getViewer, utilsCallback, enableAreaSelection } = frame;
+  const { cardReq, setCardReq } = frame;
   const setSelection = useReaderStore((s) => s.setSelection);
   const requestAction = useReaderStore((s) => s.requestAction);
   const registerNavigator = useReaderStore((s) => s.registerNavigator);
@@ -160,27 +84,11 @@ function ReaderViewer({ paperId, pdfDocument, initialPosition }: { paperId: stri
   const qc = useQueryClient();
   const [location] = useLocation();
   const navigation = useHistoryState<{ textSearchTicket?: string } | null>();
-  const searchTicket = navigation?.textSearchTicket;
   const searchParams = new URLSearchParams(useSearch());
-  const sourceHighlight = searchParams.get('highlight');
-  const evidencePage = searchParams.get('evidencePage');
-  const jumpedHighlight = useRef<string | null>(null);
   const questions = useSelectionQuestions(paperId);
-  const openQuestions = questions.open;
   const [notice, setNotice] = useState<string | null>(null);
-  // The place to restore: the stored one (papers.get), or the newest one still being saved by a reader of this paper
-  // that was just left (its PUT has not settled, so the cached papers.get does not carry it yet — C2-R1-01).
-  const [startPosition] = useState(() => positionSlots.get(paperId).restoreBase(initialPosition));
-  const [scale, setScale] = useState<number | 'page-width'>(() => initialScale(startPosition));
-  const scaleRef = useRef(scale);
-  scaleRef.current = scale;
-  const [area, setArea] = useState<PendingArea | null>(null);
-  const areaRef = useRef(area);
-  areaRef.current = area;
-  const [captureBusy, setCaptureBusy] = useState(false);
-  const [external, setExternal] = useState<{ url: string; host: string } | null>(null);
   const highlightsQ = useHighlights(paperId);
-  const { create, patch, remove } = useHighlightMutations(paperId);
+  const mutations = useHighlightMutations(paperId);
   const dtos = useMemo(() => highlightsQ.data?.highlights ?? [], [highlightsQ.data]);
   const viewerHighlights = useMemo(() => dtos.map(toViewerHighlight), [dtos]);
   const structureQ = useStructure(paperId);
@@ -188,429 +96,25 @@ function ReaderViewer({ paperId, pdfDocument, initialPosition }: { paperId: stri
   const structureRef = useRef<StructureResponse | undefined>(undefined);
   structureRef.current = structureQ.data;
 
-  // The pdf.js viewer once the vendored highlighter created it (published outside render, see utilsCallback).
-  const [viewer, setViewer] = useState<ReaderPdfViewer | null>(null);
-  // M3a: the page shown in the top bar ("3 / 8") and the page-number box.
-  const pageNo = useReaderStore((s) => s.currentPage) ?? 1;
-  const setPageNo = useReaderStore((s) => s.setCurrentPage);
-  const [pageDraft, setPageDraft] = useState<string | null>(null);
+  const controls = useReaderControls({ paperId, initialPosition, viewer, utilsRef, pdfDocument });
+  const { scale, setScale, zoomBy, pageNo, pageDraft, setPageDraft, pagesCount, submitPage } = controls;
   const barSlot = useContext(ReaderBarSlot);
-  const viewerSeen = useRef<unknown>(null);
-  const getViewer = useCallback(() => (utilsRef.current?.getViewer() as unknown as ReaderPdfViewer | null) ?? null, []);
 
-  // Position stack ("뒤로") and the restore gate (a jump before the restore wins).
-  const stack = useMemo(() => new PositionStack((b) => setCanGoBack(b)), [setCanGoBack]);
-  const gate = useMemo(() => new RestoreGate(), []);
-  const cancelSearchJump = useRef<(() => void) | null>(null);
-  useEffect(() => () => setCanGoBack(false), [setCanGoBack]);
+  const { gate, beforeJump } = useReaderNavigation({
+    paperId, viewer, getViewer, structureRef, highlightsQ, navigation, searchParams,
+    registerNavigator, setCanGoBack, setScale, setNotice,
+  });
 
-  const applyPosition = useCallback(
-    (p: StackPosition) => {
-      const v = getViewer();
-      if (!v) return;
-      if (Math.abs(p.zoom - v.currentScale) > 1e-3) {
-        const z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, p.zoom));
-        setScale(z);
-        v.currentScaleValue = String(z);
-      }
-      scrollToViewerPosition(v, p);
-      // pdf.js may lay the pages out again after a zoom change: apply once more on the next frame.
-      requestAnimationFrame(() => scrollToViewerPosition(getViewer(), p));
-    },
-    [getViewer],
-  );
-  const beforeJump = useCallback(() => {
-    cancelSearchJump.current?.();
-    gate.markJumped();
-    const p = readViewerPosition(getViewer());
-    if (p) stack.push(p);
-  }, [gate, getViewer, stack]);
-  const goBack = useCallback(() => {
-    const p = stack.pop();
-    if (!p) return false;
-    cancelSearchJump.current?.();
-    applyPosition(p);
-    return true;
-  }, [stack, applyPosition]);
+  useReaderPosition({ paperId, viewer, getViewer, structureQ, structureRef, gate, qc, controls });
 
-  const clearArea = useCallback(() => {
-    if (!areaRef.current) return;
-    setArea(null);
-    utilsRef.current?.resetAreaSelection();
-  }, []);
-  const clearSelection = useCallback(() => {
-    window.getSelection()?.removeAllRanges();
-    setSelection(null);
-    clearArea();
-    utilsRef.current?.setTip(null);
-  }, [setSelection, clearArea]);
+  const { external, setExternal } = usePdfLinkClicks({ frameRef, structureRef, lookupReference, getViewer, beforeJump });
 
-  // Navigator for D (jumps, back) and e2e handles.
-  useEffect(() => {
-    if (!viewer) return;
-    const nav = createNavigator({ getViewer, getStructure: () => structureRef.current, beforeJump, back: goBack });
-    // The PDF metadata and its page count can appear before pdf.js has built its page views.
-    const ready = () => registerNavigator(nav);
-    viewer.eventBus.on('pagesinit', ready);
-    if (viewer.pagesCount > 0) ready();
-    exposeForE2e('__spReader', useReaderStore);
-    return () => {
-      viewer.eventBus.off('pagesinit', ready);
-      if (useReaderStore.getState().navigator === nav) registerNavigator(null);
-    };
-  }, [viewer, registerNavigator, getViewer, beforeJump, goBack]);
+  const selection = useReaderSelection({ pdfDocument, utilsRef, create: mutations.create, setSelection, requestAction, setNotice });
+  const { areaRef, setArea, onSelection } = selection;
 
-  // A manual relation stores a PDF page, not a quote. Wait for the normal navigator to own this document.
-  useEffect(() => {
-    if (!viewer || !evidencePage || !/^[1-9]\d*$/.test(evidencePage)) return;
-    const page = Number(evidencePage);
-    const jump = () => {
-      if (!viewer.pagesCount) return;
-      viewer.eventBus.off('pagesinit', jump);
-      if (page <= viewer.pagesCount) useReaderStore.getState().jumpToPage(page);
-      else setNotice('저장된 근거 쪽이 현재 PDF에 없습니다.');
-    };
-    viewer.eventBus.on('pagesinit', jump);
-    jump();
-    return () => viewer.eventBus.off('pagesinit', jump);
-  }, [viewer, evidencePage, navigation]);
-
-  // A review card carries the persisted highlight id, including after the reader remounts.
-  useEffect(() => {
-    if (!viewer || !sourceHighlight || jumpedHighlight.current === sourceHighlight || !highlightsQ.data) return;
-    const source = highlightsQ.data.highlights.find(h => h.id === sourceHighlight);
-    if (!source) { setNotice('복습 카드의 원문 위치를 찾지 못했습니다.'); return; }
-    const jump = () => {
-      if (jumpedHighlight.current === sourceHighlight || !viewer.pagesCount) return;
-      jumpedHighlight.current = sourceHighlight;
-      useReaderStore.getState().jumpToAnchor({ kind: source.kind, rects: source.rects, quote: source.quote ?? undefined });
-    };
-    viewer.eventBus.on('pagesinit', jump);
-    jump();
-    return () => viewer.eventBus.off('pagesinit', jump);
-  }, [viewer, sourceHighlight, highlightsQ.data]);
-
-  // A library result can arrive before pdf.js has created pages. Share the restore gate and
-  // position stack with normal jumps, and stop locating a virtual page if another jump wins.
-  useEffect(() => {
-    const hit = pendingTextSearchHit(paperId, searchTicket);
-    if (!viewer || !hit) return;
-    const controller = new AbortController();
-    const cancel = () => {
-      controller.abort();
-      finishTextSearchJump(searchTicket);
-    };
-    const jump = async () => {
-      if (!viewer.pagesCount || controller.signal.aborted || !pendingTextSearchHit(paperId, searchTicket)) return;
-      viewer.eventBus.off('pagesinit', jump);
-      if (hit.page <= viewer.pagesCount) beforeJump();
-      cancelSearchJump.current = cancel;
-      setNotice(null);
-      const result = await jumpToTextSearchHit(viewer, hit, controller.signal);
-      if (controller.signal.aborted) return;
-      if (result === 'no_page') setNotice('검색 결과의 쪽이 현재 PDF에 없습니다. 다시 검색해 주세요.');
-      if (result === 'page_only') setNotice('해당 쪽을 열었습니다. 검색한 글자의 위치를 찾지 못했습니다.');
-      finishTextSearchJump(searchTicket);
-      cancelSearchJump.current = null;
-    };
-    viewer.eventBus.on('pagesinit', jump);
-    void jump();
-    return () => {
-      viewer.eventBus.off('pagesinit', jump);
-      controller.abort();
-      if (cancelSearchJump.current === cancel) cancelSearchJump.current = null;
-    };
-  }, [viewer, paperId, searchTicket, beforeJump]);
-
-  // Position restore / save and the current section — once the pdf.js viewer exists.
-  useEffect(() => {
-    if (!viewer) return;
-    const readDto = (): LastPositionDto | null => {
-      const p = readViewerPosition(viewer);
-      return p ? { page: p.page, zoom: p.zoom, mode: scaleRef.current === 'page-width' ? 'page-width' : 'custom', top: p.top } : null;
-    };
-    const saver = createPositionSaver({
-      read: readDto,
-      slot: positionSlots.get(paperId),
-      // the deadline also aborts the request itself (the saver counts it as failed after the same time, C2-R1-04)
-      save: (body, o) => api.call('papers.position', { params: { id: paperId }, body, keepalive: o.keepalive, signal: AbortSignal.timeout(POSITION_PUT_TIMEOUT_MS) }),
-      // The cached papers.get must carry the saved position: reopening the paper in this tab renders from the cache
-      // first, and PdfReader keeps the lastPosition of its first render (C-R1-01). Only a position the server confirmed
-      // goes there (m-M2-1): a failed PUT must not look saved.
-      onSaved: (body) => qc.setQueryData<PaperDetailDto>(qk.paper(paperId), (old) => (old ? { ...old, lastPosition: body } : old)),
-    });
-    let sectionTimer: ReturnType<typeof setTimeout> | null = null;
-    const updateSection = () => {
-      const sections = structureRef.current?.sections;
-      if (!sections) return;
-      const id = currentSectionAt(sections, readViewerPosition(viewer));
-      if (useReaderStore.getState().currentSectionId !== id) useReaderStore.getState().setCurrentSectionId(id);
-    };
-    const onViewArea = () => {
-      saver.touch();
-      if (sectionTimer) return;
-      updateSection();
-      sectionTimer = setTimeout(() => {
-        sectionTimer = null;
-        updateSection();
-      }, SECTION_THROTTLE_MS);
-    };
-    let inited = false;
-    let raf = 0;
-    const onPagesInit = () => {
-      if (inited) return;
-      inited = true;
-      raf = requestAnimationFrame(() => {
-        if (gate.take()) {
-          const target = restoreTarget(startPosition, viewer.pagesCount);
-          if (target) scrollToViewerPosition(viewer, target);
-        }
-        saver.start(startPosition);
-        updateSection();
-      });
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'hidden') saver.flush(true);
-    };
-    const onPageHide = () => saver.flush(true);
-    viewer.eventBus.on('pagesinit', onPagesInit);
-    viewer.eventBus.on('updateviewarea', onViewArea);
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', onPageHide);
-    if (viewer.pagesCount > 0) onPagesInit();
-    return () => {
-      viewer.eventBus.off('pagesinit', onPagesInit);
-      viewer.eventBus.off('updateviewarea', onViewArea);
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pagehide', onPageHide);
-      cancelAnimationFrame(raf);
-      if (sectionTimer) clearTimeout(sectionTimer);
-      // keepalive: leaving the reader may be the last chance to send; the DOM is already detached, so no fresh read
-      saver.flush(true, false);
-    };
-  }, [viewer, paperId, gate, startPosition, qc]);
-
-  // M3a: the current page for the top bar.
-  useEffect(() => {
-    if (!viewer) return;
-    const onPage = (...a: unknown[]) => {
-      const n = (a[0] as { pageNumber?: number } | undefined)?.pageNumber;
-      if (typeof n === 'number') setPageNo(n);
-    };
-    const onInit = () => setPageNo(viewer.currentPageNumber || 1);
-    viewer.eventBus.on('pagechanging', onPage);
-    viewer.eventBus.on('pagesinit', onInit);
-    if (viewer.pagesCount > 0) onInit();
-    return () => {
-      viewer.eventBus.off('pagechanging', onPage);
-      viewer.eventBus.off('pagesinit', onInit);
-      setPageNo(null);
-    };
-  }, [viewer, setPageNo]);
-
-  // The current section once the structure arrives (no scroll needed).
-  useEffect(() => {
-    const v = getViewer();
-    if (!v || !structureQ.data || !v.pagesCount) return;
-    useReaderStore.getState().setCurrentSectionId(currentSectionAt(structureQ.data.sections, readViewerPosition(v)));
-  }, [structureQ.data, getViewer, viewer]);
-
-  // PDF links: one capture-phase click / auxclick handler that runs before pdf.js (links.ts).
-  useEffect(() => {
-    const frame = frameRef.current;
-    if (!frame) return;
-    let lastClick = 0;
-    const onClick = (e: MouseEvent) => {
-      const sequence = ++lastClick;
-      void handleLinkClick(e, {
-        references: () => structureRef.current?.references ?? [],
-        lookup: lookupReference,
-        isCurrent: () => sequence === lastClick,
-        followDestination: name => { void getViewer()?.linkService.goToDestination(name).catch(() => {}); },
-        focusReference: (referenceOrdinal) => useReaderStore.getState().focusPanel({ tab: 'references', referenceOrdinal }),
-        beforeInternalJump: beforeJump,
-        confirmExternal: (url, host) => setExternal({ url, host }),
-      });
-    };
-    frame.addEventListener('click', onClick, true);
-    frame.addEventListener('auxclick', onClick, true); // middle click: same confirmation (links.ts)
-    return () => {
-      lastClick++;
-      frame.removeEventListener('click', onClick, true);
-      frame.removeEventListener('auxclick', onClick, true);
-    };
-  }, [beforeJump, getViewer, lookupReference]);
-
-  const onSelection = useCallback(
-    (sel: PdfSelection) => {
-      if (sel.type === 'area') {
-        // Ctrl+drag: the rect on the page where the drag started, cut to that page (scaledToNormRect clamps).
-        const rect = scaledToNormRect(sel.position.boundingRect);
-        setSelection(null);
-        setNotice(null);
-        void pdfDocument.getPage(rect.page).then(
-          (page) => {
-            const size = rect.w > 0 && rect.h > 0 ? captureSizeFor(page, rect) : null;
-            if (!size) {
-              // an output side under 8 px: the selection is ignored (no menu)
-              utilsRef.current?.resetAreaSelection();
-              utilsRef.current?.setTip(null);
-              return;
-            }
-            setArea({ rect, size });
-          },
-          () => utilsRef.current?.setTip(null),
-        );
-        return;
-      }
-      if (sel.type !== 'text') return;
-      clearArea();
-      const domSel = window.getSelection();
-      const range = domSel && domSel.rangeCount ? domSel.getRangeAt(0) : null;
-      const r = range ? selectionFromRange(range) : ({ ok: false, reason: 'empty' } as const);
-      if (r.ok) {
-        setSelection({ anchor: r.anchor, text: r.text });
-        setNotice(null);
-      } else {
-        setSelection(null);
-        setNotice(SELECTION_NOTICES[r.reason] || null);
-        if (r.reason === 'multi_page') utilsRef.current?.setTip(null);
-      }
-    },
-    [setSelection, pdfDocument, clearArea],
-  );
-
-  const doHighlight = useCallback(
-    (color: HighlightColorValue | 'last') => {
-      const sel = useReaderStore.getState().selection;
-      if (!sel || sel.anchor.kind !== 'text' || !sel.anchor.quote || !sel.anchor.rects.length) return;
-      const page = sel.anchor.rects[0]!.page;
-      if (sel.anchor.rects.some((r) => r.page !== page)) {
-        setNotice(SELECTION_NOTICES.multi_page);
-        return;
-      }
-      const c = color === 'last' ? readLastColor() : color;
-      writeLastColor(c);
-      create.mutate(
-        { kind: 'text', color: c, quote: sel.anchor.quote, page, rects: sel.anchor.rects },
-        { onSuccess: clearSelection, onError: (e) => setNotice(`하이라이트를 저장하지 못했습니다: ${e.message}`) },
-      );
-    },
-    [create, clearSelection],
-  );
-
-  /** Explain / translate / ask / glossary / note with the current selection (ask and note also without one). */
-  const doAct = useCallback(
-    (kind: SelectionActionKind) => {
-      const { selection, paperState } = useReaderStore.getState();
-      if (!selection && kind !== 'ask' && kind !== 'note') return;
-      const need = ACTION_NEEDS[kind];
-      if (need === 'context' && !paperState.contextReady) {
-        setNotice(paperState.aiBlockedReason ?? NOTICE_CONTEXT_NOT_READY);
-        return;
-      }
-      if (need === 'readable' && !paperState.readable) {
-        setNotice(NOTICE_NOT_READABLE);
-        return;
-      }
-      if (kind === 'explain' && cardPreview && selection?.anchor.kind === 'text' && selection.anchor.rects.length) {
-        // M3a preview: the fixed-answer card under the selection, no run (FloatingCard.tsx)
-        setCardReq({ id: ++cardSeq.current, rects: selection.anchor.rects, text: selection.text });
-      } else if (!selection) {
-        requestAction({ kind });
-      } else {
-        // a note / question on a selection belongs to the selection's section, not the viewport's (C-I10-01)
-        const sectionId = selectionSectionId(kind, structureRef.current?.sections, selection.anchor);
-        requestAction({ kind, anchor: selection.anchor, text: selection.text, ...(sectionId ? { sectionId } : {}) });
-      }
-      utilsRef.current?.setTip(null);
-    },
-    [requestAction, cardPreview],
-  );
-  const doExplain = useCallback(() => doAct('explain'), [doAct]);
-
-  const makeQuestions = useCallback(() => {
-    const { selection, paperState } = useReaderStore.getState();
-    if (!paperState.readable || !selection) return;
-    const { quote, rects, kind } = selection.anchor;
-    const page = rects[0]?.page;
-    if (kind !== 'text' || !quote?.exact.trim() || !page) return;
-    openQuestions({ page, quote, rects });
-    clearSelection();
-  }, [openQuestions, clearSelection]);
-
-  const doCapture = useCallback(
-    async (what: 'figure' | 'equation' | 'highlight') => {
-      const a = areaRef.current;
-      if (!a) return;
-      const { paperState } = useReaderStore.getState();
-      if (what !== 'highlight' && !paperState.contextReady) {
-        setNotice(paperState.aiBlockedReason ?? NOTICE_CONTEXT_NOT_READY);
-        return;
-      }
-      setCaptureBusy(true);
-      try {
-        const page = await pdfDocument.getPage(a.rect.page);
-        const cap = await captureArea(page, a.rect);
-        if (!cap) return; // smaller than the server accepts: ignored
-        if (what === 'highlight') {
-          create.mutate(
-            { kind: 'area', color: readLastColor(), page: a.rect.page, rects: [a.rect], imagePng: cap.pngBase64 },
-            { onError: (e) => setNotice(`영역 하이라이트를 저장하지 못했습니다: ${e.message}`) },
-          );
-        } else {
-          requestAction({ kind: what, anchor: { kind: 'area', rects: [a.rect] }, imagePng: cap.pngBase64, capture: { widthPx: cap.widthPx, heightPx: cap.heightPx } });
-        }
-      } catch (e) {
-        setNotice(e instanceof CaptureError ? CAPTURE_ERROR_TEXT[e.code] : `영역을 캡처하지 못했습니다: ${(e as Error).message}`);
-      } finally {
-        setCaptureBusy(false);
-        setArea(null);
-        utilsRef.current?.resetAreaSelection();
-        utilsRef.current?.setTip(null);
-      }
-    },
-    [pdfDocument, create, requestAction],
-  );
-
-  const onShortcut = useCallback(
-    (a: ReaderShortcutAction) => {
-      if (a.kind === 'highlight') doHighlight(a.color);
-      else if (a.kind === 'reviewQuestions') makeQuestions();
-      else if (a.kind === 'back') useReaderStore.getState().back();
-      else if (a.kind === 'escape') {
-        setCardReq(null);
-        clearSelection();
-        setNotice(null);
-        setExternal(null);
-      } else doAct(a.kind);
-    },
-    [doAct, doHighlight, clearSelection, makeQuestions],
-  );
-  useReaderShortcuts(() => ({ path: questions.active ? '' : location, hasSelection: !!useReaderStore.getState().selection, activeElement: document.activeElement }), onShortcut);
-
-  const ui = useMemo<ReaderUi>(
-    () => ({
-      highlights: dtos,
-      busy: create.isPending,
-      area,
-      captureBusy,
-      explain: doExplain,
-      makeQuestions,
-      act: doAct,
-      highlight: doHighlight,
-      capture: (w) => void doCapture(w),
-      recolor: (id, color) => {
-        writeLastColor(color);
-        patch.mutate({ id, color }, { onError: (e) => setNotice(`색을 바꾸지 못했습니다: ${e.message}`) });
-      },
-      remove: (id) => {
-        utilsRef.current?.setTip(null);
-        remove.mutate(id, { onError: (e) => setNotice(`삭제하지 못했습니다: ${e.message}`) });
-      },
-    }),
-    [dtos, create.isPending, area, captureBusy, doExplain, doAct, doHighlight, makeQuestions, doCapture, patch, remove],
-  );
+  const ui = useReaderActions({
+    frame, selection, questions, location, structureRef, requestAction, setNotice, setExternal, dtos, mutations,
+  });
 
   // Stable props for the vendored highlighter (its listeners re-register when these change).
   const selectionTip = useMemo(() => <SelectionToolbar />, []);
@@ -622,31 +126,7 @@ function ReaderViewer({ paperId, pdfDocument, initialPosition }: { paperId: stri
     [setSelection],
   );
   const highlightContainer = useMemo(() => <HighlightContainer onOpen={openHighlight} />, [openHighlight]);
-  const utilsCallback = useCallback((u: PdfHighlighterUtils) => {
-    utilsRef.current = u;
-    exposeForE2e('__spViewer', u);
-    // Called while the highlighter renders: publish a new viewer outside that render.
-    const v = u.getViewer();
-    if (v && viewerSeen.current !== v) {
-      viewerSeen.current = v;
-      queueMicrotask(() => setViewer(v as unknown as ReaderPdfViewer));
-    }
-  }, []);
-  const enableAreaSelection = useCallback((e: MouseEvent) => e.ctrlKey, []);
 
-  const zoomBy = (factor: number) => {
-    const current = utilsRef.current?.getViewer()?.currentScale ?? 1;
-    setScale(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(current * factor * 100) / 100)));
-  };
-
-  const pagesCount = viewer?.pagesCount || pdfDocument.numPages;
-  const submitPage = (e: FormEvent) => {
-    e.preventDefault();
-    const n = Number((pageDraft ?? '').trim());
-    setPageDraft(null);
-    if (Number.isInteger(n) && n >= 1 && n <= pagesCount && n !== pageNo) useReaderStore.getState().jumpToPage(n);
-    (document.activeElement as HTMLElement | null)?.blur();
-  };
   const barButton = 'inline-grid size-8 place-items-center rounded-sl-control text-sl-muted hover:bg-sl-subtle hover:text-sl-ink';
   // Zoom and page controls, drawn in the centred top bar (ReaderBarSlot) — or over the PDF when there is no bar.
   const barControls = (
