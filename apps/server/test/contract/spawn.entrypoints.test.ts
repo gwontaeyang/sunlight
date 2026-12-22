@@ -1,7 +1,7 @@
 // Child-process entry points (BRIEF_S S6b v3.4). Owner: supervisor. A new spawn path would bypass the live ledger;
 // this test finds it mechanically and pins the three S edits in claudeCli.ts.
 import { readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { REPO_ROOT } from '../helpers/proc';
 import { sourceFiles, stripComments } from '../helpers/sourceScan';
@@ -12,7 +12,7 @@ describe('spawn entry points', () => {
   it('only llm/claudeCli.ts, security/winAcl.ts and scripts/doctor.ts import child_process (apps/server/src, scripts)', () => {
     const importers: string[] = [];
     for (const root of ['apps/server/src', 'scripts']) {
-      for (const f of sourceFiles(join(REPO_ROOT, root))) if (CHILD_PROCESS.test(stripComments(readFileSync(f, 'utf8')))) importers.push(relative(REPO_ROOT, f));
+      for (const f of sourceFiles(join(REPO_ROOT, root))) if (CHILD_PROCESS.test(stripComments(readFileSync(f, 'utf8')))) importers.push(relative(REPO_ROOT, f).split(sep).join('/'));
     }
     // winAcl.ts is the win32-only ACL hardening (icacls); it is NOT a model child (those stay in claudeCli.ts) — the
     // next test pins that.
@@ -47,7 +47,7 @@ describe('spawn entry points', () => {
     expect(imports('scripts/doctor.ts')).toEqual({ mentions: 1, statements: ["import { execFileSync } from 'node:child_process';"] });
   });
 
-  it('claudeCli.ts: one spawn( that the live checks gate, one execFile( (health), their watch in run(), a rate_limit event in the rate_limit_event branch', () => {
+  it('claudeCli.ts: one gated spawn, health and Windows tree cleanup, a watch in run() and a rate_limit event', () => {
     const code = stripComments(readFileSync(join(REPO_ROOT, 'apps/server/src/llm/claudeCli.ts'), 'utf8'));
     expect(code.match(/(^|[^A-Za-z0-9_$.])spawn\(/gm)?.length).toBe(1);
     expect(code).toMatch(/const start = \(\) => spawn\(/);
@@ -56,7 +56,10 @@ describe('spawn entry points', () => {
     expect(code.match(/\(start\)/g)?.length).toBe(1);
     expect(code).toMatch(/live = liveChecks\(\)\?\.beginRun\(/);
     expect(stripComments(readFileSync(join(REPO_ROOT, 'apps/server/src/liveChecks/checks.ts'), 'utf8'))).toMatch(/start: \(spawnFn\) => guardLiveRun\([^;]*, spawnFn, /);
-    expect(code.match(/execFile\(/g)?.length).toBe(1);
+    // The second execFile is exclusively for terminating the spawned Windows child's tree.
+    expect(code.match(/execFile\(/g)?.length).toBe(2);
+    expect(code).toContain("const taskkill = win32.join(systemRoot, 'System32', 'taskkill.exe')");
+    expect(code).toMatch(/const pid = child\.pid;[\s\S]*?execFile\(taskkill, \['\/PID', String\(pid\), '\/T', '\/F'\], \{\s*windowsHide: true, shell: false,/);
     // no other child_process function called directly, nor one called through a member (cp.spawn(, x.fork( …;
     // `.exec(` is left out of the member form: it is RegExp.prototype.exec, and a namespace import is refused above)
     expect(code.match(/(^|[^A-Za-z0-9_$.])(spawnSync|execSync|execFileSync|exec|fork)\s*\(/gm)).toBeNull();

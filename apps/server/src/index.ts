@@ -11,6 +11,7 @@ import { createApp } from './app';
 import { bindApiPort } from './listen';
 import { publishDevEndpoint, removeDevEndpoint } from './security/devEndpoint';
 import { loadConfig } from './config';
+import { pruneBackups } from './db/backup';
 import { openSqlite, toDrizzle } from './db/client';
 import { MigrationError, migrateWithBackup } from './db/migrate';
 import { recoverInterruptedRestore } from './db/restore';
@@ -70,6 +71,8 @@ export async function startServer(userLauncher = false) {
   };
   try {
     const m = await migrateWithBackup(sqlite, { backupsDir: paths.backupsDir, userLauncher });
+    // A sharing violation during the previous migration may have left an expired backup behind.
+    if (process.platform === 'win32' && !m.backupPath) pruneBackups(paths.backupsDir);
     recheckStoredQuotes(sqlite);
     if (m.applied.length) log(`migrations applied: ${m.applied.join(', ')}${m.backupPath ? ` (backup ${m.backupPath})` : ''}`);
   } catch (e) {

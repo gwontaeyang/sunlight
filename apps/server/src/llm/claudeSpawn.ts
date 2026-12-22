@@ -2,13 +2,14 @@
 // launcher's environment before the child changes to its private working directory. No subprocess is started here.
 import { accessSync, constants, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
-import { envValue } from '../security/platform';
+import { envKey, envValue } from '../security/platform';
+import { childEnv } from '../security/subscriptionEnv';
 
 export interface SpawnPlan {
   command: string;
   args: string[];
-  /** Only .cmd/.bat shims require the Windows command interpreter. Prefer native images for multi-line argv. */
-  shell: boolean;
+  shell: false;
+  batch?: { shim: string; argv: string };
 }
 
 export interface ResolveSpawnOptions {
@@ -30,6 +31,26 @@ function isExecutableFile(path: string, windows: boolean): boolean {
 
 const direct = new Set(['.exe', '.com']);
 const batch = new Set(['.cmd', '.bat']);
+
+// The program launched by the shim parses a Windows command line. Quote even empty arguments,
+// doubling backslashes before a literal quote or the closing delimiter.
+function quoteArg(arg: string): string {
+  return '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"';
+}
+
+export function claudeSpawnOptions(plan: SpawnPlan, source: NodeJS.ProcessEnv = process.env) {
+  const env = childEnv(source);
+  if (!plan.batch) return { shell: plan.shell, env };
+  const { shim, argv } = plan.batch;
+  // cmd silently ignores oversized environment variables. Leave room for the shim's executable
+  // and script paths on the expanded line, and fail before starting a partially configured CLI.
+  if (argv.length + shim.length + 512 > 8191) throw new Error('Claude arguments exceed the batch limit. Use claude.exe.');
+  for (const key of Object.keys(env)) {
+    if (['COMSPEC', 'SUNLIGHT_CLI_SHIM', 'SUNLIGHT_CLI_ARGV'].includes(envKey(key, 'win32'))) delete env[key];
+  }
+  Object.assign(env, { ComSpec: plan.command, SUNLIGHT_CLI_SHIM: shim, SUNLIGHT_CLI_ARGV: argv });
+  return { shell: plan.shell, env, windowsHide: true, windowsVerbatimArguments: true };
+}
 
 export function resolveClaudeSpawn(bin: string, args: string[], opts: ResolveSpawnOptions = {}): SpawnPlan | null {
   const platform = opts.platform ?? process.platform;
@@ -60,6 +81,18 @@ export function resolveClaudeSpawn(bin: string, args: string[], opts: ResolveSpa
       shim ??= command;
     }
   }
-  // In shell mode Node joins the command and argv into one line. Keep a shim's path with spaces a single word.
-  return shim ? { command: '"' + shim + '"', args, shell: true } : null;
+  if (!shim) return null;
+  // npm shims assign SET dp0=%~dp0 without quotes. Parsing that directory as commands or
+  // expanding !name! can run a different script. A native image, if present, already won above.
+  if (/[!&^]/.test(win32.dirname(shim))) return null;
+  const root = envValue(env, 'SystemRoot', platform) ?? process.env.SystemRoot;
+  if (!root || !win32.isAbsolute(root)) return null;
+  // Keep /c entirely constant. Delayed expansion inserts the shim path after cmd parses operators.
+  // The paired carets defer !SUNLIGHT_CLI_ARGV! one more pass: only the shim's %* forwarding
+  // line expands it, after %, quotes, newlines and command separators can affect shell syntax.
+  return {
+    command: win32.join(root, 'System32', 'cmd.exe'), shell: false,
+    args: ['/d', '/s', '/v:on', '/c', '""!SUNLIGHT_CLI_SHIM!" ^^!SUNLIGHT_CLI_ARGV^^!"'],
+    batch: { shim, argv: args.map(quoteArg).join(' ') },
+  };
 }

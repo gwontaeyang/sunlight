@@ -1,9 +1,9 @@
 // Windows PATH and PATHEXT discovery runs on any host using the executable-file probe.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { resolveClaudeSpawn } from '../../src/llm/claudeSpawn';
-import { ClaudeCliAdapter } from '../../src/llm/claudeCli';
+import { claudeSpawnOptions, resolveClaudeSpawn } from '../../src/llm/claudeSpawn';
+import { buildArgs, ClaudeCliAdapter } from '../../src/llm/claudeCli';
 import { startTestServer } from '../helpers/server';
 import { tempDir } from '../helpers/tmp';
 import { FAKE_CLAUDE, collect, makeRequest, writeScript } from './fakeCli';
@@ -37,11 +37,22 @@ describe('resolveClaudeSpawn', () => {
     expect(resolveClaudeSpawn('C:\\other\\claude.exe', ARGS, opts)).toBeNull();
   });
 
-  it('win32: explicit .cmd and .bat shims get a quoted command path and keep the argv', () => {
+  it('win32: the interpreter command never includes shim paths or argument data', () => {
+    const env = { SystemRoot: 'C:\\Windows' };
     for (const ext of ['cmd', 'bat']) {
       const bin = 'C:\\npm tools\\claude.' + ext;
-      expect(resolveClaudeSpawn(bin, ARGS, { platform: 'win32', fileExists: existsIn([bin]) }))
-        .toEqual({ command: '"' + bin + '"', args: ARGS, shell: true });
+      const opts = { platform: 'win32' as const, env, fileExists: existsIn([bin]) };
+      const plan = resolveClaudeSpawn(bin, ARGS, opts)!;
+      expect(plan.command).toBe('C:\\Windows\\System32\\cmd.exe');
+      expect(plan.args.join(' ')).not.toContain(bin);
+      expect(plan.args).toEqual(resolveClaudeSpawn(bin, ['--version'], opts)!.args);
+      const launch = claudeSpawnOptions(plan, { ...env, COMSPEC: 'fake', sunlight_cli_argv: 'wrong', ANTHROPIC_API_KEY: 'secret' });
+      expect(launch).toMatchObject({ windowsVerbatimArguments: true, shell: false, env: {
+        ComSpec: plan.command, SUNLIGHT_CLI_SHIM: bin, SUNLIGHT_CLI_ARGV: '"-p" "--model" "haiku" "--system-prompt" "a multi line\nprompt with spaces"',
+      } });
+      expect(Object.keys(launch.env)).not.toContain('sunlight_cli_argv');
+      expect(Object.keys(launch.env)).not.toContain('ANTHROPIC_API_KEY');
+      expect(() => claudeSpawnOptions(resolveClaudeSpawn(bin, ['x'.repeat(8192)], opts)!, env)).toThrow(/batch limit/);
     }
   });
 
@@ -53,10 +64,19 @@ describe('resolveClaudeSpawn', () => {
         .toEqual({ command: 'C:\\Native Tools\\claude.EXE', args: ARGS, shell: false });
   });
 
+  it('win32: refuses directories that npm shims reinterpret in SET dp0, without blocking native images', () => {
+    for (const dir of ['!name!', 'R&D', 'a^b']) {
+      const bin = 'C:\\' + dir + '\\claude';
+      const opts = { platform: 'win32' as const, env: { SystemRoot: 'C:\\Windows' }, fileExists: existsIn([bin + '.cmd', bin + '.exe']) };
+      expect(resolveClaudeSpawn(bin + '.cmd', ARGS, opts)).toBeNull();
+      expect(resolveClaudeSpawn(bin, ARGS, opts)?.command).toBe(bin + '.EXE');
+    }
+  });
+
   it('win32: the first existing batch shim is used if no native image is available', () => {
-    const env = { PATH: 'C:\\npm', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+    const env = { PATH: 'C:\\npm', PATHEXT: '.COM;.EXE;.BAT;.CMD', SystemRoot: 'C:\\Windows' };
     const plan = resolveClaudeSpawn('claude', ARGS, { platform: 'win32', env, fileExists: existsIn(['C:\\npm\\claude.cmd']) });
-    expect(plan).toEqual({ command: '"C:\\npm\\claude.CMD"', args: ARGS, shell: true });
+    expect(plan).toMatchObject({ batch: { shim: 'C:\\npm\\claude.CMD' }, shell: false });
   });
 
   it('win32: a missing name or unsupported suffix does not fall back to a shell search', () => {
@@ -99,11 +119,42 @@ describe('resolveClaudeSpawn', () => {
     }
   });
 
+  it.runIf(process.platform === 'win32').each(['cmd', 'bat'])('win32: .%s forwards argv literally and keeps user text on stdin', async ext => {
+    const dir = tempDir('sp-cli 한글 ');
+    const bin = join(dir, 'test & cli.' + ext);
+    const record = join(dir, 'record.json');
+    // Exercise both a simple shim and the forwarding line used by npm-generated shims.
+    const prefix = ext === 'cmd' ? 'setlocal\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & ' : '';
+    writeFileSync(bin, '@echo off\r\n' + prefix + '"%TEST_NODE%" "%TEST_CLI%" %*\r\n');
+    const env = {
+      ...process.env, TEST_NODE: process.execPath, TEST_CLI: FAKE_CLAUDE, FAKE_CLAUDE_RECORD: record,
+      sunlight_cli_shim: 'wrong', sunlight_cli_argv: 'wrong', ANTHROPIC_API_KEY: 'secret',
+    };
+    const req = makeRequest({
+      system: '한글\t two  words\n%PATH% !PATH! ^ & | < > ( )\r\n" & echo BAD>injected.txt & echo " \\\\" tail\\',
+      jsonSchema: { type: 'object', properties: { title: { type: 'string', description: 'a "quote" & a \\ path' } } },
+    });
+    const result = await collect({ claudeBin: bin, cwd: dir, env }, req);
+    expect(existsSync(join(dir, 'injected.txt'))).toBe(false);
+    expect(result.terminal.type).toBe('result');
+    const rec = JSON.parse(readFileSync(record, 'utf8'));
+    expect(rec.argv).toEqual(buildArgs(req));
+    expect(rec.stdin).toContain('USER-SECRET-SELECTION');
+    expect(rec.envKeys).not.toContain('ANTHROPIC_API_KEY');
+  });
+
   it('the version check and run use the executable from the supplied PATH after changing cwd', async () => {
     const dir = tempDir('sp-cli-path-');
-    writeScript(dir, 'claude-test', 'if [ "$1" = "--version" ]; then echo 1.2.3; exit 0; fi\n' +
-      `exec "${process.execPath}" "${FAKE_CLAUDE}" "$@"`);
-    const opts = { claudeBin: 'claude-test', cwd: join(dir, 'private-cwd'), env: { ...process.env, PATH: dir, FAKE_CLAUDE_SCENARIO: 'ok' } };
+    if (process.platform === 'win32') {
+      writeFileSync(join(dir, 'claude-test.cmd'), '@echo off\r\n"%TEST_NODE%" "%~dp0version.cjs" %*\r\n');
+      writeFileSync(join(dir, 'version.cjs'), "if (process.argv[2] === '--version') console.log('1.2.3'); else import(require('node:url').pathToFileURL(process.env.TEST_CLI));");
+    } else {
+      writeScript(dir, 'claude-test', 'if [ "$1" = "--version" ]; then echo 1.2.3; exit 0; fi\n' +
+        `exec "${process.execPath}" "${FAKE_CLAUDE}" "$@"`);
+    }
+    const opts = { claudeBin: 'claude-test', cwd: join(dir, 'private-cwd'), env: {
+      ...process.env, PATH: dir, TEST_NODE: process.execPath, TEST_CLI: FAKE_CLAUDE, FAKE_CLAUDE_SCENARIO: 'ok',
+    } };
     const cli = new ClaudeCliAdapter(opts);
     expect(cli.available()).toBe(true);
     expect(await cli.health()).toMatchObject({ cliFound: true, cliVersion: '1.2.3' });

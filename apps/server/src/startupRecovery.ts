@@ -16,6 +16,7 @@ import type { Sqlite } from './db/client';
 import { CITATION_OWNER_TABLES } from './db/schema';
 import type { DataPaths } from './paths';
 import { suggestionExpiryCutoff } from './resultRetention';
+import { isWindows } from './security/platform';
 
 export interface RecoveryReport {
   llmCalls: number;
@@ -89,17 +90,32 @@ export function startupRecovery(sqlite: Sqlite, paths: DataPaths, now = Date.now
     // relPath is papers/<id>/captures/<fileId>.png; never follow a path outside the data dir.
     if (f.startsWith(paths.papersDir + sep)) rmSync(f, { force: true });
   }
-  // PNGs in captures/ without a files row.
+  // A reader can still hold a deleted paper's PDF on Windows. Recompute ownership from the DB
+  // on every startup, including after a restore. On Windows a casing difference is not an orphan.
+  const diskKey = (name: string) => isWindows() ? name.toLowerCase() : name;
+  let orphanPaperDirs = 0;
   let orphanCaptureFiles = 0;
   if (existsSync(paths.papersDir)) {
-    const known = new Set((sqlite.prepare(`SELECT relPath FROM files WHERE kind = 'capture'`).all() as { relPath: string }[]).map((r) => join(paths.root, r.relPath)));
+    const papers = new Set((sqlite.prepare(`SELECT id FROM papers`).all() as { id: string }[]).map((r) => diskKey(r.id)));
+    const known = new Set((sqlite.prepare(`SELECT relPath FROM files WHERE kind = 'capture'`).all() as { relPath: string }[]).map((r) => diskKey(join(paths.root, r.relPath))));
     for (const paper of readdirSync(paths.papersDir, { withFileTypes: true })) {
       if (!paper.isDirectory()) continue;
+      if (!papers.has(diskKey(paper.name))) {
+        try {
+          rmSync(join(paths.papersDir, paper.name), { recursive: true, force: true });
+          orphanPaperDirs++;
+        } catch (error) {
+          if (!isWindows() || !['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+          console.warn(`[papers] could not remove orphan ${paper.name}, retrying next startup: ${(error as Error).message}`);
+        }
+        continue;
+      }
+      // PNGs in captures/ without a files row.
       const dir = join(paths.papersDir, paper.name, 'captures');
       if (!existsSync(dir)) continue;
       for (const e of readdirSync(dir)) {
         const p = join(dir, e);
-        if (!known.has(p)) {
+        if (!known.has(diskKey(p))) {
           rmSync(p, { recursive: true, force: true });
           orphanCaptureFiles++;
         }
@@ -112,16 +128,6 @@ export function startupRecovery(sqlite: Sqlite, paths: DataPaths, now = Date.now
     for (const e of readdirSync(paths.tmpDir)) {
       rmSync(join(paths.tmpDir, e), { recursive: true, force: true });
       tmpEntries++;
-    }
-  }
-  let orphanPaperDirs = 0;
-  if (existsSync(paths.papersDir)) {
-    const known = new Set((sqlite.prepare(`SELECT id FROM papers`).all() as { id: string }[]).map((r) => r.id));
-    for (const e of readdirSync(paths.papersDir, { withFileTypes: true })) {
-      if (e.isDirectory() && !known.has(e.name)) {
-        rmSync(join(paths.papersDir, e.name), { recursive: true, force: true });
-        orphanPaperDirs++;
-      }
     }
   }
   return { ...report, tmpEntries, orphanPaperDirs, orphanCaptureFiles };

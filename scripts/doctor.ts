@@ -5,8 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
-import { resolveClaudeSpawn } from '../apps/server/src/llm/claudeSpawn';
-import { childEnv } from '../apps/server/src/security/subscriptionEnv';
+import { claudeSpawnOptions, resolveClaudeSpawn } from '../apps/server/src/llm/claudeSpawn';
 import { meetsMinimumMajor, versionMajor } from './lib/nodeVersion.mjs';
 
 const recommendedNode = readFileSync(new URL('../.nvmrc', import.meta.url), 'utf8').trimEnd().replace(/^v/, '');
@@ -71,7 +70,7 @@ if (process.env.SP_LLM === 'mock') add('claude', true, 'optional in API or mock 
 else try {
   const plan = resolveClaudeSpawn(claudeBin, ['--version']);
   if (!plan) throw new Error('Claude Code is not installed');
-  const v = execFileSync(plan.command, plan.args, { encoding: 'utf8', timeout: 20_000, shell: plan.shell, env: childEnv(process.env) }).trim();
+  const v = execFileSync(plan.command, plan.args, { encoding: 'utf8', timeout: 20_000, ...claudeSpawnOptions(plan) }).trim();
   add('claude', /\d+\.\d+\.\d+/.test(v), v + ' (optional for API key users)');
 } catch (e) {
   add('claude', true, 'optional for Anthropic API key users; install Claude Code for subscription mode');

@@ -66,16 +66,33 @@ export async function backupDatabase(sqlite: Sqlite, backupsDir: string, tag: st
   } catch {
     /* best effort */
   }
-  pruneBackups(backupsDir);
+  pruneBackups(backupsDir, BACKUP_KEEP, basename(finalPath));
   return finalPath;
 }
 
-/** Keeps the newest BACKUP_KEEP `study_paper.<tag>.<epoch>.sqlite` files. */
-export function pruneBackups(backupsDir: string, keep = BACKUP_KEEP): void {
-  if (!existsSync(backupsDir)) return;
-  const files = readdirSync(backupsDir)
+/** Retention is best effort. Always keep the verified migration backup, even after a clock rollback. */
+export function pruneBackups(backupsDir: string, keep = BACKUP_KEEP, current?: string): void {
+  let names: string[];
+  try {
+    names = readdirSync(backupsDir, { withFileTypes: true }).filter(e => e.isFile()).map(e => e.name);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      console.warn(`[backup] could not list old backups for pruning: ${(error as Error).message}`);
+    return;
+  }
+  const files = names
     .map((f) => ({ f, m: /^study_paper\..+\.(\d+)\.sqlite$/.exec(f) }))
     .filter((x): x is { f: string; m: RegExpExecArray } => !!x.m)
-    .sort((a, b) => Number(b.m[1]) - Number(a.m[1]));
-  for (const { f } of files.slice(keep)) rmSync(join(backupsDir, basename(f)), { force: true });
+    .sort((a, b) => {
+      if (a.f === current) return -1;
+      if (b.f === current) return 1;
+      return Number(b.m[1]) - Number(a.m[1]);
+    });
+  for (const { f } of files.slice(keep)) {
+    try {
+      rmSync(join(backupsDir, f), { force: true });
+    } catch (error) {
+      console.warn(`[backup] could not prune ${f}, will retry: ${(error as Error).message}`);
+    }
+  }
 }
