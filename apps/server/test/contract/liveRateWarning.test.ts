@@ -8,12 +8,16 @@ import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { ClaudeCliAdapter } from '../../src/llm/claudeCli';
 import type { LlmEvent } from '../../src/llm/adapter';
-import { initLiveLedger, readLiveLedger, readRateWarningApproval, readRateWarnings } from '../../src/llm/liveLedger';
+import { initLiveLedger, readLiveLedger, readRateWarningApproval, readRateWarnings } from '../../src/liveChecks/ledger';
 import { fakeClaudeBin, makeRequest } from '../llm/fakeCli';
 import { REPO_ROOT, runCommand, runProbe } from '../helpers/proc';
 import { stripComments } from '../helpers/sourceScan';
 import { checkRateWarningFlag, evaluateExitCode, evaluateStoppedReason, LiveE2eResultSchema, rateLimitWarningsOf, rateWarningApprovalFields, rateWarningResultFields, runExitCode } from '../../../../scripts/lib/liveE2eChecks';
 import { afterSkip, CALL_BY_ID, CALL_IDS, initialRunState, LIVE_CAPS, nextAction, stepAfterCall, stepAtEnd, stepBeforeCall, type CallId, type CallOutcome, type RunState, type Selector } from '../../../../scripts/lib/liveE2ePlan';
+import { installLiveChecks } from '../../src/liveCheckHook';
+import { createLiveChecks } from '../../src/liveChecks/checks';
+
+installLiveChecks(createLiveChecks()); // what an entry point does when the environment asks for live checks
 
 const SMOKE = join(REPO_ROOT, 'scripts', 'smoke-live.ts');
 const LIVE_E2E = join(REPO_ROOT, 'scripts', 'live-e2e.ts');

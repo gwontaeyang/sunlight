@@ -17,10 +17,9 @@ import { StringDecoder } from 'node:string_decoder';
 import type { LlmUsage, RateLimitInfo } from '@study-paper/shared/contracts/domain';
 import type { LlmErrorCode } from '@study-paper/shared/contracts/tasks';
 import { CHILD_KILL_GRACE_MS } from '../lifecycle';
+import { liveChecks, type CheckedRun } from '../liveCheckHook';
 import type { ContentBlock, LlmAdapter, LlmEvent, LlmHealth, LlmRunRequest } from './adapter';
-import { campaignModel, checkManagedModelSettings, isApprovedFamily } from '../security/m3Campaign';
 import { childEnv } from '../security/subscriptionEnv';
-import { stopLiveLedger, guardLiveRun, watchLiveRun } from './liveLedger';
 import { resolveClaudeSpawn, type ResolveSpawnOptions } from './claudeSpawn';
 
 export const MAX_LINE_CHARS = 16 * 1024 * 1024;
@@ -168,7 +167,8 @@ export class ClaudeCliAdapter implements LlmAdapter {
   }
 
   run(req: LlmRunRequest): AsyncIterable<LlmEvent> {
-    return watchLiveRun(runChild(this.opts, this.cwd, req), { runId: req.runId });
+    const events = runChild(this.opts, this.cwd, req);
+    return liveChecks()?.watch(events, { runId: req.runId }) ?? events;
   }
 
   health(): Promise<LlmHealth> {
@@ -200,15 +200,15 @@ async function* runChild(opts: ClaudeCliOptions, cwd: string | undefined, req: L
     yield { type: 'error', code: 'cli_error', message: 'claude working directory is not configured', retryable: false, partialText: '' };
     return;
   }
-  let campaign: ReturnType<typeof campaignModel>;
+  let live: CheckedRun | null;
   try {
-    campaign = campaignModel(process.env, req.model);
-    if (!campaign && !['haiku', 'opus', 'sonnet'].includes(req.model)) throw new Error('unbudgeted model');
-    if (campaign) checkManagedModelSettings();
+    live = liveChecks()?.beginRun({ runId: req.runId, task: req.task, model: req.model }) ?? null;
+    if (!live?.pin && !['haiku', 'opus', 'sonnet'].includes(req.model)) throw new Error('unbudgeted model');
   } catch {
     yield { type: 'error', code: 'budget_exhausted', message: 'M3 model or ledger refused before start', retryable: false, partialText: '' };
     return;
   }
+  const pin = live?.pin ?? null;
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
 
   const ch = new Channel<LlmEvent>();
@@ -244,13 +244,14 @@ async function* runChild(opts: ClaudeCliOptions, cwd: string | undefined, req: L
   try {
     // How to launch `claude` on this OS (claudeSpawn.ts): a direct executable on POSIX and on win32 when one is found,
     // else the win32 shell fallback for a .cmd/.bat shim. argv and the scrubbed env are unchanged on both OSes.
-    const plan = resolveClaudeSpawn(opts.claudeBin, buildArgs(req, campaign?.id), opts);
+    const plan = resolveClaudeSpawn(opts.claudeBin, buildArgs(req, pin?.id), opts);
     if (!plan) {
       yield { type: 'error', code: 'cli_missing', message: `claude CLI not found (${opts.claudeBin})`, retryable: false, partialText: '' };
       return;
     }
-    // Live ledger (S, PLAN_M2 D25): the only spawn of a model child, inside the ledger's lock section.
-    const g = guardLiveRun(req.model, { runId: req.runId, task: req.task }, () => spawn(plan.command, plan.args, { cwd, env: childEnv(opts.env ?? process.env), stdio: ['pipe', 'pipe', 'pipe'], shell: plan.shell }), { expectedCaps: campaign?.caps });
+    // The only spawn of a model child. In an acceptance run the live ledger decides whether it happens (liveCheckHook.ts).
+    const start = () => spawn(plan.command, plan.args, { cwd, env: childEnv(opts.env ?? process.env), stdio: ['pipe', 'pipe', 'pipe'], shell: plan.shell });
+    const g = live ? live.start(start) : { ok: true as const, value: start() };
     if (!g.ok) {
       yield { type: 'error', code: g.reason === 'ledger_locked' ? 'ledger_locked' : 'budget_exhausted', message: 'live ledger: ' + g.reason, retryable: false, partialText: '' };
       return;
@@ -273,8 +274,8 @@ async function* runChild(opts: ClaudeCliOptions, cwd: string | undefined, req: L
     return [`events before timeout: ${kinds}`, `last event ${Date.now() - lastEventAt} ms ago`, ...(lastOtherSystem ? [`last system event: ${lastOtherSystem}`] : []), ...(stderr ? [stderrDetail()!] : [])].join('; ');
   };
   const markUnverifiedModel = () => {
-    if (!campaign) return;
-    try { stopLiveLedger(campaign.dir, 'model_mismatch'); }
+    if (!pin) return;
+    try { pin.stop(); }
     catch { log('could not persist the unverified model stop'); }
   };
   /** Records the terminal transition (first wins) and stops the child when it is still running. */
@@ -406,7 +407,7 @@ async function* runChild(opts: ClaudeCliOptions, cwd: string | undefined, req: L
       const tools = Array.isArray(e.tools) ? (e.tools as unknown[]) : null;
       const okTools = req.jsonSchema !== undefined ? tools !== null && tools.length === 1 && tools[0] === 'StructuredOutput' : tools !== null && tools.length === 0;
       const okMcp = Array.isArray(e.mcp_servers) && e.mcp_servers.length === 0;
-      if (campaign && !isApprovedFamily(e.model, req.model)) {
+      if (pin && !pin.approves(e.model)) {
         markUnverifiedModel();
         fail('unsafe_cli_state', 'unapproved CLI model');
         return;
@@ -473,9 +474,9 @@ async function* runChild(opts: ClaudeCliOptions, cwd: string | undefined, req: L
       return;
     }
     if (type === 'result') {
-      if (campaign && ((e.model !== undefined && !isApprovedFamily(e.model, req.model)) ||
+      if (pin && ((e.model !== undefined && !pin.approves(e.model)) ||
           (e.modelUsage !== undefined && (!e.modelUsage || typeof e.modelUsage !== 'object' || Array.isArray(e.modelUsage) ||
-            Object.keys(e.modelUsage).some((model) => !isApprovedFamily(model, req.model)))))) {
+            Object.keys(e.modelUsage).some((model) => !pin.approves(model)))))) {
         markUnverifiedModel();
         fail('unsafe_cli_state', 'unapproved CLI result model');
         return;

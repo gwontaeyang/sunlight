@@ -1,6 +1,6 @@
 // Coordinator tool; every operation after init reads the existing seal and refuses missing ledgers.
 import { resolve } from 'node:path';
-import { checkCampaignPhase, initCampaign, readCampaign } from '../apps/server/src/security/m3Campaign';
+import { checkCampaignPhase, initCampaign, readCampaign } from '../apps/server/src/liveChecks/campaign';
 import { assertStartupPaths } from '../apps/server/src/security/startupPaths';
 const [command, directory, argument, ...extra] = process.argv.slice(2);
 try {

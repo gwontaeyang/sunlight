@@ -13,7 +13,7 @@ import { HttpError } from '../../src/deps';
 import type { LlmAdapter, LlmEvent, LlmRunRequest } from '../../src/llm/adapter';
 import { EMPTY_USAGE } from '../../src/llm/adapter';
 import { ClaudeCliAdapter } from '../../src/llm/claudeCli';
-import { initLiveLedger, guardLiveRun, readLiveLedger } from '../../src/llm/liveLedger';
+import { initLiveLedger, guardLiveRun, readLiveLedger } from '../../src/liveChecks/ledger';
 import { PROMPT_VERSION } from '../../src/llm/runManager';
 import { defineIdentity } from '../../src/study/glossary';
 import { startCardRows } from '../../src/study/paperCards';
@@ -21,6 +21,10 @@ import { ControlledAdapter } from '../helpers/server';
 import { tempDir } from '../helpers/tmp';
 import { fakeClaudeBin } from './fakeCli';
 import { events, makeRunEnv, terminalOf, waitFor, type RunEnv } from './runEnv';
+import { installLiveChecks } from '../../src/liveCheckHook';
+import { createLiveChecks } from '../../src/liveChecks/checks';
+
+installLiveChecks(createLiveChecks()); // what an entry point does when the environment asks for live checks
 
 const INVALID = readMockFile(readMockManifest().m2.blocksInvalid.notation_missing_key!.file);
 const VALID = readMockOutput('notation_card');

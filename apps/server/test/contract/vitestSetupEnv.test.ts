@@ -3,7 +3,7 @@
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { initCampaign, readCampaign } from '../../src/security/m3Campaign';
+import { initCampaign, readCampaign } from '../../src/liveChecks/campaign';
 import { REPO_ROOT, runCommand } from '../helpers/proc';
 import { tempDir } from '../helpers/tmp';
 

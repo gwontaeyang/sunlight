@@ -7,7 +7,7 @@
 //                                                  reservations are never touched.
 //   npx tsx scripts/live-ledger.ts allowed <dir>   — prints 1 when the ledger carries a valid ALLOW_RATE_WARNING (the
 //                                                  coordinator approval of INTEGRATION_NOTES 결정 26), else 0 (read only)
-import { initLiveLedger, LiveCapsSchema, readLiveLedger, readRateWarningApproval, unlockLiveLedger } from '../apps/server/src/llm/liveLedger';
+import { initLiveLedger, LiveCapsSchema, readLiveLedger, readRateWarningApproval, unlockLiveLedger } from '../apps/server/src/liveChecks/ledger';
 
 const [cmd, dir, capsJson] = process.argv.slice(2);
 function fail(msg: string): never {

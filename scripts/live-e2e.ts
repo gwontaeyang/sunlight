@@ -44,7 +44,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type BrowserContext } from '@playwright/test';
 import { openSqlite } from '../apps/server/src/db/client';
 import { dataPaths } from '../apps/server/src/paths';
-import { allowRateWarning, initLiveLedger, readLiveLedger, RATE_WARNING_APPROVAL_FILE } from '../apps/server/src/llm/liveLedger';
+import { allowRateWarning, initLiveLedger, readLiveLedger, RATE_WARNING_APPROVAL_FILE } from '../apps/server/src/liveChecks/ledger';
 import { DEFAULT_ARXIV_RETRY } from '../apps/server/src/ingest/arxivApi';
 import { HTML_STEP_DEADLINE_MS } from '../apps/server/src/ingest/pipeline';
 import { TEXT_TIMEOUT_MS } from '../apps/server/src/ingest/pdfText';

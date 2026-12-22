@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { credentialDirectory } from '../../src/byok/credentials';
 import { childEnv } from '../../src/llm/claudeCli';
-import { checkManagedModelSettings } from '../../src/security/m3Campaign';
+import { checkManagedModelSettings } from '../../src/liveChecks/campaign';
 import { resolveDataDir } from '../../src/security/runtimePaths';
 import { realDataDirPrefixOf } from '../../src/security/realDataDir';
 import { findTreeLink } from '../../src/security/dataTree';

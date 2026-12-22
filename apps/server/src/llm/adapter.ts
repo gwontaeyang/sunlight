@@ -43,7 +43,7 @@ export type LlmEvent =
   | { type: 'thinking'; estimatedTokens: number }
   | { type: 'text'; delta: string }
   // M2 (PLAN_M2 D25, Codex M-R3-2): the CLI reported its rate-limit state. Not terminal, may come at any time before
-  // the terminal event. liveLedger.watchLiveRun stops the ledger on a status other than 'allowed' (except an approved
+  // the terminal event. watchLiveRun (liveChecks/ledger.ts) stops the ledger on a status other than 'allowed' (except an approved
   // 'allowed_warning', INTEGRATION_NOTES 결정 26); the run owner
   // ignores it (no SSE event, no run state change). MockLlmAdapter never emits it.
   | { type: 'rate_limit'; rateLimit: RateLimitInfo }

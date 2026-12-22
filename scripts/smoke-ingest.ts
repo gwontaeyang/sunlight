@@ -43,6 +43,9 @@ if (!input) {
 }
 
 import { assertStartupPaths } from '../apps/server/src/security/startupPaths';
+import { loadLiveChecks } from '../apps/server/src/liveCheckHook';
+
+await loadLiveChecks(); // the HTTP budget of a campaign, when one is selected
 assertStartupPaths();
 if (process.env.SP_SMOKE_DIR) assertStartupPaths({ ...process.env, SP_DATA_DIR: process.env.SP_SMOKE_DIR });
 const root = mkdtempSync(join(process.env.SP_SMOKE_DIR || tmpdir(), 'sp-smoke-'));

@@ -22,7 +22,7 @@
 // never retried. Every allowed request logs one line NETWORK_REQUEST_LOG_RE reads. The count belongs to the process
 // (a restarted server starts from 0). Without the env nothing changes: no count, no log line, no refusal.
 
-import { reserveCampaignHttp } from './m3Campaign';
+import { liveChecks } from '../liveCheckHook';
 
 type Env = Record<string, string | undefined>;
 export type NetworkMode = 'on' | 'off';
@@ -97,7 +97,7 @@ export function guardedFetch(input: string, init: RequestInit, beforeSend?: () =
   try {
     assertNetworkAllowed(input);
     try {
-      if (reserveCampaignHttp(process.env, input)) init = { ...init, redirect: init.redirect === 'error' ? 'error' : 'manual' };
+      if (liveChecks()?.reserveRequest(input)) init = { ...init, redirect: init.redirect === 'error' ? 'error' : 'manual' };
     } catch {
       throw new NetworkBudgetError('M3 campaign refused the HTTP reservation');
     }
