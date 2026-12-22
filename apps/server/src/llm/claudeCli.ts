@@ -10,9 +10,10 @@
 //   close, unparsable lines skipped and counted. stderr: last 64 KB only (never sent to the browser).
 // - Exactly one terminal event per run (first transition wins). It is yielded only after the child has closed
 //   (or 5 s after SIGKILL without a close event), so the caller's "done" implies "no child process".
-// - Kill: SIGINT → CHILD_KILL_GRACE_MS → SIGKILL. Timeouts: startup / first content / idle / total.
+// - Kill: POSIX SIGINT → CHILD_KILL_GRACE_MS → SIGKILL, Windows taskkill /T /F. Timeouts: startup / first content / idle / total.
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { win32 } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { LlmUsage, RateLimitInfo } from '@study-paper/shared/contracts/domain';
 import type { LlmErrorCode } from '@study-paper/shared/contracts/tasks';
@@ -20,7 +21,7 @@ import { CHILD_KILL_GRACE_MS } from '../lifecycle';
 import { liveChecks, type CheckedRun } from '../liveCheckHook';
 import type { ContentBlock, LlmAdapter, LlmEvent, LlmHealth, LlmRunRequest } from './adapter';
 import { childEnv } from '../security/subscriptionEnv';
-import { resolveClaudeSpawn, type ResolveSpawnOptions } from './claudeSpawn';
+import { claudeSpawnOptions, resolveClaudeSpawn, type ResolveSpawnOptions } from './claudeSpawn';
 
 export const MAX_LINE_CHARS = 16 * 1024 * 1024;
 export const STDERR_KEEP_BYTES = 64 * 1024;
@@ -28,6 +29,29 @@ export const STDERR_KEEP_BYTES = 64 * 1024;
 export const FORCE_RELEASE_MS = 5_000;
 
 export { childEnv };
+
+// On Windows even SIGINT terminates the direct child immediately. Stop the tree before losing the
+// parent (a .cmd shim may run the real CLI under cmd.exe). Never look up a PID after its child exited:
+// descendants can still hold its pipes open between 'exit' and 'close'.
+function killWindowsTree(child: ChildProcess, log: (message: string) => void, done: () => void) {
+  const pid = child.pid;
+  if (!pid || child.exitCode !== null || child.signalCode !== null) return done();
+  const fallback = () => {
+    // Use the original process handle if taskkill is unavailable or times out. Do not retry by PID.
+    if (child.exitCode === null && child.signalCode === null) {
+      log(`taskkill could not stop the process tree for child ${pid}; stopping the direct child`);
+      child.kill('SIGKILL');
+    }
+    done();
+  };
+  const systemRoot = process.env.SystemRoot;
+  if (!systemRoot || !win32.isAbsolute(systemRoot)) return fallback();
+  const taskkill = win32.join(systemRoot, 'System32', 'taskkill.exe');
+  execFile(taskkill, ['/PID', String(pid), '/T', '/F'], {
+    windowsHide: true, shell: false, timeout: CHILD_KILL_GRACE_MS,
+    env: { SystemRoot: systemRoot, WINDIR: systemRoot },
+  }, (err) => err ? fallback() : done());
+}
 
 /** argv of one run: constants and app settings only (model alias, effort, constant system prompt, schema). */
 export function buildArgs(req: Pick<LlmRunRequest, 'model' | 'effort' | 'system' | 'jsonSchema'>, model: string = req.model): string[] {
@@ -175,12 +199,27 @@ export class ClaudeCliAdapter implements LlmAdapter {
     const plan = resolveClaudeSpawn(this.opts.claudeBin, ['--version'], this.opts);
     if (!plan) return Promise.resolve({ cliFound: false, cliVersion: null, loggedIn: null, detail: 'claude not found: ' + this.opts.claudeBin });
     return new Promise((resolve) => {
-      execFile(plan.command, plan.args, { timeout: 10_000, env: childEnv(this.opts.env ?? process.env), shell: plan.shell }, (err, stdout) => {
+      // execFile's own timeout would kill the Windows launcher before we can terminate its descendants.
+      let timeout: NodeJS.Timeout | undefined;
+      let timedOut = false;
+      const child = execFile(plan.command, plan.args, {
+        ...claudeSpawnOptions(plan, this.opts.env), timeout: process.platform === 'win32' ? 0 : 10_000,
+      }, (err, stdout) => {
+        clearTimeout(timeout);
+        if (timedOut) return;
         if (err) {
           const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
           resolve({ cliFound: !missing, cliVersion: null, loggedIn: null, detail: (missing ? 'claude not found: ' : '') + (err.message.split('\n')[0] ?? 'error') });
         } else resolve({ cliFound: true, cliVersion: (/(\d+\.\d+\.\d+)/.exec(stdout) ?? [])[1] ?? (stdout.trim() || null), loggedIn: null, detail: null });
       });
+      if (process.platform === 'win32') {
+        timeout = setTimeout(() => {
+          timedOut = true;
+          killWindowsTree(child, this.opts.log ?? console.warn, () => {
+            resolve({ cliFound: true, cliVersion: null, loggedIn: null, detail: 'claude --version timed out' });
+          });
+        }, 10_000);
+      }
     });
   }
 }
@@ -215,7 +254,7 @@ async function* runChild(opts: ClaudeCliOptions, cwd: string | undefined, req: L
   let partial = '';
   let terminal: LlmEvent | null = null;
   let closed = false;
-  let killStage: 'none' | 'sigint' | 'sigkill' = 'none';
+  let killStage: 'none' | 'sigint' | 'tree' | 'sigkill' = 'none';
   let stderr = '';
   let skippedLines = 0;
   let sawInit = false;
@@ -242,15 +281,13 @@ async function* runChild(opts: ClaudeCliOptions, cwd: string | undefined, req: L
 
   let child: ChildProcess;
   try {
-    // How to launch `claude` on this OS (claudeSpawn.ts): a direct executable on POSIX and on win32 when one is found,
-    // else the win32 shell fallback for a .cmd/.bat shim. argv and the scrubbed env are unchanged on both OSes.
     const plan = resolveClaudeSpawn(opts.claudeBin, buildArgs(req, pin?.id), opts);
     if (!plan) {
       yield { type: 'error', code: 'cli_missing', message: `claude CLI not found (${opts.claudeBin})`, retryable: false, partialText: '' };
       return;
     }
     // The only spawn of a model child. In an acceptance run the live ledger decides whether it happens (liveCheckHook.ts).
-    const start = () => spawn(plan.command, plan.args, { cwd, env: childEnv(opts.env ?? process.env), stdio: ['pipe', 'pipe', 'pipe'], shell: plan.shell });
+    const start = () => spawn(plan.command, plan.args, { cwd, ...claudeSpawnOptions(plan, opts.env), stdio: ['pipe', 'pipe', 'pipe'] });
     const g = live ? live.start(start) : { ok: true as const, value: start() };
     if (!g.ok) {
       yield { type: 'error', code: g.reason === 'ledger_locked' ? 'ledger_locked' : 'budget_exhausted', message: 'live ledger: ' + g.reason, retryable: false, partialText: '' };
@@ -299,7 +336,8 @@ async function* runChild(opts: ClaudeCliOptions, cwd: string | undefined, req: L
   let released = false;
   /** Hands the terminal event to the consumer — only once the child is gone (or forcibly released). */
   const release = () => {
-    if (released || !terminal) return;
+    // The shell can close before taskkill has finished processing descendants.
+    if (released || !terminal || killStage === 'tree') return;
     released = true;
     for (const t of timers) clearTimeout(t);
     timers.clear();
@@ -307,21 +345,34 @@ async function* runChild(opts: ClaudeCliOptions, cwd: string | undefined, req: L
     ch.push(terminal);
     ch.end();
   };
+  function waitForClose() {
+    timer(forceReleaseMs, () => {
+      if (closed) return;
+      const method = process.platform === 'win32' ? 'tree termination' : 'SIGKILL';
+      log(`run ${req.runId}: child ${child.pid} did not close ${forceReleaseMs} ms after ${method}; releasing`);
+      warnings.push(`forced release after ${method}`);
+      if (!terminal) fail('cli_error', 'child did not exit');
+      release();
+    });
+  }
   function kill() {
     if (closed || killStage !== 'none') return;
+    if (process.platform === 'win32') {
+      killStage = 'tree';
+      killWindowsTree(child, log, () => {
+        killStage = 'sigkill';
+        if (closed) release();
+        else waitForClose();
+      });
+      return;
+    }
     killStage = 'sigint';
     child.kill('SIGINT');
     timer(killGraceMs, () => {
       if (closed) return;
       killStage = 'sigkill';
       child.kill('SIGKILL');
-      timer(forceReleaseMs, () => {
-        if (closed) return;
-        log(`run ${req.runId}: child ${child.pid} did not close ${forceReleaseMs} ms after SIGKILL; releasing`);
-        warnings.push('forced release after SIGKILL');
-        if (!terminal) fail('cli_error', 'child did not exit');
-        release();
-      });
+      waitForClose();
     });
   }
   const onAbort = () => fail('cancelled', 'cancelled');
