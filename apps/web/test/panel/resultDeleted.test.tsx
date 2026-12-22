@@ -27,11 +27,11 @@ beforeEach(() => resetReader(true));
 
 /**
  * A run.error{result_deleted} (retryable:false). With `partialText` it is the contract's general shape (sse.ts allows
- * partialText on run.error); without it, it is what B 수정 2's server really sends (RESULT_DELETED in runManager.ts,
+ * partialText on run.error); without it, it is what B 수정 2's server really sends (RESULT_DELETED in runState.ts,
  * the same constant for live, attach and replay): no partialText, so the text received as run.delta is all there is.
  */
 const deleted = (partialText?: string): SseEvent => ({ event: 'run.error', data: { code: 'result_deleted', message: 'result_deleted', retryable: false, ...(partialText !== undefined ? { partialText } : {}) } });
-/** B 수정 2's exact terminal (review D-S1-03): `RESULT_DELETED` of runManager.ts, no partialText. */
+/** B 수정 2's exact terminal (review D-S1-03): `RESULT_DELETED` of runState.ts, no partialText. */
 const RESULT_DELETED: SseEvent = { event: 'run.error', data: { code: 'result_deleted', message: 'the result of this request no longer exists', retryable: false } };
 const posts = (server: { calls: FakeCall[] }) => server.calls.filter((c) => c.method === 'POST' && !c.url.endsWith('/cancel'));
 /** Lets pending effects (an automatic re-send would start here) run. */

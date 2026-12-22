@@ -28,7 +28,7 @@ import type { Db, Sqlite } from '../db/client';
 import { equations, figures, files, jobs, pageTexts, paperReferences, papers, sections } from '../db/schema';
 import { extractPageTexts, PDFJS_VERSION } from '../ingest/pdfText';
 import { buildSupplementV1 } from '../ingest/supplement';
-import type { DataPaths } from '../paths';
+import { storedPaperPath, type DataPaths } from '../paths';
 
 export const SEED_PAPER_ID = '00000000-0000-4000-8000-000000000001';
 export const SEED_TITLE = 'A Synthetic Study of Point-to-Point Registration';
@@ -131,7 +131,7 @@ async function seedM1(db: Db, sqlite: Sqlite, paths: DataPaths, now: number): Pr
       ['html', 'source.html', html, 'text/html'],
       ['supplement', 'supplement.txt', Buffer.from(supplement), 'text/plain'],
     ] as const) {
-      db.insert(files).values({ id: randomUUID(), paperId: id, kind, relPath: `papers/${id}/${rel}`, sha256: sha256(data), bytes: data.length, mime, createdAt: now }).run();
+      db.insert(files).values({ id: randomUUID(), paperId: id, kind, relPath: storedPaperPath(id, rel), sha256: sha256(data), bytes: data.length, mime, createdAt: now }).run();
     }
     for (const p of extracted.pages) {
       db.insert(pageTexts).values({ paperId: id, page: p.page, text: p.text, itemsJson: JSON.stringify(p.items), pdfjsVersion: PDFJS_VERSION }).run();
@@ -264,7 +264,7 @@ async function writeArxivSeed(db: Db, sqlite: Sqlite, paths: DataPaths, now: num
     if (s.html) fileRows.push(['html', 'source.html', s.html, 'text/html']);
     fileRows.push(['supplement', s.supplement.file, Buffer.from(s.supplement.text), 'text/plain']);
     for (const [kind, rel, data, mime] of fileRows) {
-      db.insert(files).values({ id: randomUUID(), paperId: s.id, kind, relPath: `papers/${s.id}/${rel}`, sha256: sha256(data), bytes: data.length, mime, createdAt: now }).run();
+      db.insert(files).values({ id: randomUUID(), paperId: s.id, kind, relPath: storedPaperPath(s.id, rel), sha256: sha256(data), bytes: data.length, mime, createdAt: now }).run();
     }
     for (const p of pages) db.insert(pageTexts).values({ paperId: s.id, page: p.page, text: p.text, itemsJson: JSON.stringify(p.items), pdfjsVersion: PDFJS_VERSION }).run();
     structure(pages);

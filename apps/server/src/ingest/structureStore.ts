@@ -29,6 +29,7 @@ import type { AnchorResult } from './anchorStructure';
 import { IngestError } from './errors';
 import { publishNoClobber, sha256Hex, type PublishResult } from './files';
 import type { ParsedStructure } from './latexml';
+import { storedPaperPath } from '../paths';
 
 export const SUPPLEMENT_V2_VERSION = 2;
 
@@ -165,9 +166,8 @@ function checks(deps: Pick<AppDeps, 'db'>, c: CommitBase): void {
 }
 
 function insertFiles(deps: Pick<AppDeps, 'db'>, c: CommitBase): void {
-  const rel = (name: string) => `papers/${c.paperId}/${name}`;
-  if (c.html) deps.db.insert(files).values({ id: randomUUID(), paperId: c.paperId, kind: 'html', relPath: rel('source.html'), sha256: c.html.sha256, bytes: c.html.bytes, mime: 'text/html', createdAt: c.now }).run();
-  deps.db.insert(files).values({ id: randomUUID(), paperId: c.paperId, kind: 'supplement', relPath: rel('supplement.v2.txt'), sha256: c.supplement.sha256, bytes: c.supplement.bytes, mime: 'text/plain', createdAt: c.now }).run();
+  if (c.html) deps.db.insert(files).values({ id: randomUUID(), paperId: c.paperId, kind: 'html', relPath: storedPaperPath(c.paperId, 'source.html'), sha256: c.html.sha256, bytes: c.html.bytes, mime: 'text/html', createdAt: c.now }).run();
+  deps.db.insert(files).values({ id: randomUUID(), paperId: c.paperId, kind: 'supplement', relPath: storedPaperPath(c.paperId, 'supplement.v2.txt'), sha256: c.supplement.sha256, bytes: c.supplement.bytes, mime: 'text/plain', createdAt: c.now }).run();
 }
 
 /**

@@ -32,6 +32,11 @@ export interface DataPaths {
 
 const SAFE_ID = /^[A-Za-z0-9-]{1,64}$/;
 
+/** files.relPath of a paper's file, below the data dir. Always with '/', so the same library works on every OS. */
+export function storedPaperPath(paperId: string, ...names: string[]): string {
+  return ['papers', paperId, ...names].join('/');
+}
+
 export function dataPaths(root: string): DataPaths {
   return {
     root,
