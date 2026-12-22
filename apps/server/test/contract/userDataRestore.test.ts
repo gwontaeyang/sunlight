@@ -39,7 +39,7 @@ describe('user library migration recovery CLI', () => {
 
     const failed = await runProbe(launcher, { ...env, SP_PORT: String(await freePort()) }, ['--user-data'], 12_000);
     expect(failed.status).toBe(1);
-    const command = failed.stderr.match(/Restore with: (npm run db:restore -- --user-data [^\r\n]+)/)?.[1];
+    const command = failed.stderr.match(/Restore with: (npm(?:\.cmd)? run db:restore -- --user-data [^\r\n]+)/)?.[1];
     expect(command, failed.stderr).toBeDefined();
     const changed = openSqlite(paths.dbFile);
     try { changed.exec("UPDATE papers SET title='after' WHERE id='p'"); } finally { changed.close(); }

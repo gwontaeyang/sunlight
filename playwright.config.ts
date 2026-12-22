@@ -39,7 +39,9 @@ process.env.SP_E2E = '1';
 process.env.SP_NETWORK ??= 'off';
 const common = { SP_E2E: '1', SP_LLM: 'mock', SP_CONFIG_PATH: join(root, 'config','no-config.json'), XDG_RUNTIME_DIR: join(root, 'run') };
 // Every server starts with the four seed papers (M1 seed + the M2 seeds — PLAN_M2 D19).
-const server = 'node --import tsx scripts/seed-fixture.ts all && exec node --import tsx apps/server/src/index.ts';
+// `exec` keeps one process per server on POSIX (signals reach node). cmd.exe, which runs these on Windows, has no exec.
+const exec = process.platform === 'win32' ? '' : 'exec ';
+const server = `node --import tsx scripts/seed-fixture.ts all && ${exec}node --import tsx apps/server/src/index.ts`;
 
 export default defineConfig({
   testDir: 'e2e',
@@ -73,7 +75,7 @@ export default defineConfig({
       gracefulShutdown: { signal: 'SIGINT', timeout: 5_000 },
     },
     {
-      command: `exec node node_modules/vite/bin/vite.js --config apps/web/vite.config.ts`,
+      command: `${exec}node node_modules/vite/bin/vite.js --config apps/web/vite.config.ts`,
       // Vite's config calls assertStartupPaths() on serve, which requires SP_DATA_DIR. Share the dev API server's data
       // tree (metadata-only validation, no lock) so a clean environment — CI, a fresh shell — can start the dev web server.
       env: { ...common, SP_PORT: String(E2E_PORTS.devApi), SP_WEB_PORT: String(E2E_PORTS.devWeb), SP_DATA_DIR: join(root, 'dev'), SP_SECRETS_DIR: join(root, 'dev-secrets') },

@@ -94,10 +94,11 @@ export interface MigrateResult {
   backupPath: string | null;
 }
 
-// Quote the filename for the documented shell (PowerShell on Windows, POSIX sh elsewhere).
+// Quote the filename for the documented shell (PowerShell on Windows, POSIX sh elsewhere). On Windows the command is
+// npm.cmd: PowerShell's default script policy blocks npm.ps1, which a plain `npm` would run.
 function restoreCommand(backup: string, userLauncher = false): string {
   const quoted = process.platform === 'win32' ? backup.replaceAll("'", "''") : backup.replaceAll("'", "'\\''");
-  return `npm run db:restore -- ${userLauncher ? '--user-data ' : ''}'${quoted}'`;
+  return `${process.platform === 'win32' ? 'npm.cmd' : 'npm'} run db:restore -- ${userLauncher ? '--user-data ' : ''}'${quoted}'`;
 }
 
 /**

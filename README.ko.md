@@ -41,17 +41,17 @@ npm run start:user -- --user-data
 [Node.js Windows 설치 파일](https://nodejs.org/en/download/)(`.msi`)을 Node.js 22 또는 24 버전으로 설치하세요([.nvmrc](.nvmrc)의 버전이 권장값입니다). 저장소는 [Git for Windows](https://git-scm.com/download/win)로 clone하거나 ZIP으로 받아 풀면 됩니다. Sunlight 폴더에서 **PowerShell**로 실행하세요.
 
 ```powershell
-.\start.ps1
+.\start.cmd
 ```
 
-설치·빌드·실행을 한 번에 합니다. PowerShell에서 스크립트 실행이 막혀 있다면 `powershell -ExecutionPolicy Bypass -File .\start.ps1`로 한 번 실행하세요. 찍히는 `http://127.0.0.1:…` 주소를 브라우저에 붙여 넣어 열고, 끌 때는 창에서 **Ctrl+C**를 누르세요.
+설치·빌드·실행을 한 번에 합니다. Sunlight 폴더의 **`start.cmd`**를 더블클릭해도 됩니다. PowerShell 기본 정책이 스크립트를 막아도 `start.ps1`을 실행하며, 그 정책은 바꾸지 않습니다. 찍히는 `http://127.0.0.1:…` 주소를 브라우저에 붙여 넣어 열고, 끌 때는 창에서 **Ctrl+C**를 누르세요.
 
-직접 단계별로 하려면:
+직접 단계별로 하려면 `npm` 대신 `npm.cmd`를 입력하세요. 기본 정책은 PowerShell의 `npm` 스크립트도 막습니다.
 
 ```powershell
-npm ci
-npm run build
-npm run start:user -- --user-data
+npm.cmd ci
+npm.cmd run build
+npm.cmd run start:user -- --user-data
 ```
 
 논문·노트·설정은 `%APPDATA%\Sunlight`에 쌓입니다(그 옆에 `study_paper-config\`, `study_paper-secrets\`). DB 엔진(better-sqlite3)은 64비트 Windows용 미리 빌드된 바이너리를 함께 배포하므로, 일반적인 설치에는 컴파일러가 필요 없습니다. `npm ci`가 SQLite 네이티브 모듈을 불러오지 못한다고 할 때만(흔치 않은 Node·CPU 아키텍처 조합) **[Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/)**의 “C++를 사용한 데스크톱 개발” 워크로드를 설치하고 `npm ci`를 다시 실행하세요.
@@ -131,7 +131,7 @@ AI 패널에서 **논문 한눈에 요약 → 요약 만들기**를 누르면 �
 
 **Sunlight는 OS 사용자 한 명이 쓰는 컴퓨터에서 실행하세요.** 서버는 `127.0.0.1`에서 실행되고, 로컬 페이지를 연 브라우저에 이번 실행의 토큰을 전달합니다. 공용 PC에서는 같은 포트에 접속할 수 있는 다른 OS 계정도 내 서재를 읽거나 바꾸고 내 계정으로 유료 AI 기능을 사용할 수 있습니다. 개인 PC나 나만 로컬 포트에 접속할 수 있는 가상 머신에서 사용하세요.
 
-DB 마이그레이션에 실패하면 Sunlight를 종료하고 저장소 폴더에서 실행기가 출력한 복원 명령을 실행하세요. 평소 사용하는 서재의 명령 형식은 `npm run db:restore -- --user-data "백업 파일 경로.sqlite"`입니다. `SP_DATA_DIR`, `SP_CONFIG_PATH`, `SP_SECRETS_DIR`을 직접 지정했다면 시작할 때와 같은 값을 사용하세요. 개발용 서재는 개발용 경로를 설정한 뒤 `npm run db:restore -- "백업 파일 경로.sqlite"`로 복원할 수 있습니다. 복원이 끝나면 이전 DB와 논문 파일을 보관한 경로가 표시됩니다.
+DB 마이그레이션에 실패하면 Sunlight를 종료하고 저장소 폴더에서 실행기가 출력한 복원 명령을 실행하세요. 평소 사용하는 서재의 명령 형식은 `npm run db:restore -- --user-data "백업 파일 경로.sqlite"`입니다(Windows에서는 `npm.cmd`). `SP_DATA_DIR`, `SP_CONFIG_PATH`, `SP_SECRETS_DIR`을 직접 지정했다면 시작할 때와 같은 값을 사용하세요. 개발용 서재는 개발용 경로를 설정한 뒤 `npm run db:restore -- "백업 파일 경로.sqlite"`로 복원할 수 있습니다. 복원이 끝나면 이전 DB와 논문 파일을 보관한 경로가 표시됩니다.
 
 서버는 이 컴퓨터에서만 접속할 수 있습니다. PDF와 노트, SQLite DB는 `${XDG_DATA_HOME:-~/.local/share}/study_paper/`(Windows에서는 `%APPDATA%\Sunlight`)에 쌓입니다. 바로 옆의 `study_paper-config/`에는 실행 설정이, `study_paper-secrets/`에는 키가 들어갑니다. Linux와 macOS에서는 키 파일을 내 OS 계정만 읽을 수 있게 0600, 폴더는 0700으로 저장합니다. Windows에서는 이 POSIX 권한이 적용되지 않습니다. 데이터는 사용자별 `%APPDATA%` 프로필 아래에 있고, 앱은 데이터 폴더의 권한을 추가로 제한합니다. API 키를 읽거나 저장하기 전에는 키 폴더와 파일에 현재 계정·SYSTEM·로컬 관리자 외의 접근 권한이 없는지 확인합니다. 권한을 확인할 수 없어도 논문은 계속 읽을 수 있습니다. 논문 백업에는 키가 들어가지 않습니다.
 
