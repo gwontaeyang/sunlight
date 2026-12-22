@@ -10,7 +10,8 @@ const args = process.argv.slice(2);
 const userData = args[0] === '--user-data';
 const backup = args[userData ? 1 : 0];
 if (args.length !== (userData ? 2 : 1) || !backup || backup.startsWith('--')) {
-  console.error('usage: npm run db:restore -- [--user-data] <backup file>');
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  console.error(`usage: ${npm} run db:restore -- [--user-data] <backup file>`);
   process.exit(2);
 }
 try {

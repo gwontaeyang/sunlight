@@ -1,1 +1,8 @@
+# LF in every checkout, also on Windows with core.autocrlf=true: fixtures and hashes compare bytes.
+* text=auto eol=lf
 /apps/server/drizzle/*.sql text eol=lf
+# cmd.exe reads batch files reliably only with CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+# Vendored as published (CRLF): keep the bytes.
+/apps/web/src/vendor/pdf-highlighter/** -text

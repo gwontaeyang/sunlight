@@ -79,6 +79,7 @@ function launch(nvmrc: string, installed: string) {
   mkdirSync(bin);
   const script = windows ? 'start.ps1' : 'start.sh';
   copyFileSync(join(REPO_ROOT, script), join(checkout, script));
+  if (windows) copyFileSync(join(REPO_ROOT, 'start.cmd'), join(checkout, 'start.cmd'));
   writeFileSync(join(checkout, '.nvmrc'), nvmrc);
   writeFileSync(join(bin, windows ? 'node.cmd' : 'node'), windows
     ? '@echo off\r\necho v%TEST_NODE_VERSION%\r\n'
@@ -89,9 +90,10 @@ function launch(nvmrc: string, installed: string) {
 
   const env = { ...process.env, TEST_NODE_VERSION: installed, TEST_NPM_CALLS: calls };
   const pathKey = Object.keys(process.env).find(k => windows ? k.toUpperCase() === 'PATH' : k === 'PATH') ?? 'PATH';
-  const args = windows ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(checkout, script)] : [join(checkout, script)];
-  const r = spawnSync(windows ? 'powershell.exe' : 'bash', args, {
-    cwd, env: { ...env, [pathKey]: bin + delimiter + (process.env[pathKey] ?? '') }, encoding: 'utf8', timeout: 10_000,
+  const args = windows ? ['/d', '/c', 'start.cmd'] : [join(checkout, script)];
+  const r = spawnSync(windows ? 'cmd.exe' : 'bash', args, {
+    cwd: windows ? checkout : cwd, env: { ...env, [pathKey]: bin + delimiter + (process.env[pathKey] ?? '') },
+    encoding: 'utf8', timeout: 10_000, input: '\r\n', // dismiss start.cmd's pause on failure
   });
   if (r.error) throw r.error;
   return { status: r.status, output: r.stdout + r.stderr, calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split(/\r?\n/) : [] };

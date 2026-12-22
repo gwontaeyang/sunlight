@@ -1,13 +1,12 @@
 #!/usr/bin/env pwsh
 # Sunlight - set up and run with a single command on Windows (PowerShell).
 #
-#   .\start.ps1
+#   .\start.cmd
 #
 # It checks Node, installs dependencies and builds on the first run, then starts
 # the app. Open the local address it prints, and press Ctrl+C to stop.
 #
-# If PowerShell says running scripts is disabled, start it once with:
-#   powershell -ExecutionPolicy Bypass -File .\start.ps1
+# start.cmd runs this script with a process-local execution policy.
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 
@@ -24,7 +23,7 @@ $requiredMajor = [int]$recommendedMatch.Groups[1].Value
 $requirement = "Node.js $requiredMajor or later (recommended v$($recommendedNode.TrimStart('v')))"
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
   Say "Node.js is not installed. Install $requirement from https://nodejs.org/ (the Windows Installer .msi),"
-  Say "then close and reopen PowerShell and run  .\start.ps1  again."
+  Say "then close and reopen PowerShell and run  .\start.cmd  again."
   exit 1
 }
 
@@ -36,24 +35,24 @@ if ($LASTEXITCODE -ne 0 -or -not $actualMatch.Success -or [int]$actualMatch.Grou
   exit 1
 }
 
-if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
+if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
   Say "'npm' was not found next to Node. Reinstall $requirement so a matching npm comes with it,"
-  Say "then run  .\start.ps1  again."
+  Say "then run  .\start.cmd  again."
   exit 1
 }
 
 if (-not (Test-Path node_modules)) {
   Say "Installing dependencies (first run only). This can take a minute..."
-  npm ci
+  npm.cmd ci
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 if (-not (Test-Path apps/web/dist)) {
   Say "Building the app (first run only)..."
-  npm run build
+  npm.cmd run build
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 Say "Starting Sunlight. Open the local address printed below. Press Ctrl+C to stop."
-npm run start:user -- --user-data
+npm.cmd run start:user -- --user-data
 exit $LASTEXITCODE

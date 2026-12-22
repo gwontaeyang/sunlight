@@ -15,8 +15,9 @@ export const E2E_PORTS = {
   attacker: Number(process.env.SP_E2E_ATTACKER_PORT ?? 4329),
 };
 // Evaluated in the runner and again in each worker: the env var keeps one temp root for all of them.
-process.env.SP_E2E_ROOT ??= mkdtempSync(join(tmpdir(), 'study_paper-e2e-'));
-const root = process.env.SP_E2E_ROOT;
+const suppliedRoot = process.env.SP_E2E_ROOT;
+const root = suppliedRoot || mkdtempSync(join(tmpdir(), 'study_paper-e2e-'));
+process.env.SP_E2E_ROOT = root;
 
 // Offline arXiv source for the dev server (never used in prod): the synthetic PDF under a synthetic id.
 const offlineDir = join(root, 'offline');
@@ -39,7 +40,9 @@ process.env.SP_E2E = '1';
 process.env.SP_NETWORK ??= 'off';
 const common = { SP_E2E: '1', SP_LLM: 'mock', SP_CONFIG_PATH: join(root, 'config','no-config.json'), XDG_RUNTIME_DIR: join(root, 'run') };
 // Every server starts with the four seed papers (M1 seed + the M2 seeds — PLAN_M2 D19).
-const server = 'node --import tsx scripts/seed-fixture.ts all && exec node --import tsx apps/server/src/index.ts';
+// `exec` keeps one process per server on POSIX (signals reach node). cmd.exe, which runs these on Windows, has no exec.
+const exec = process.platform === 'win32' ? '' : 'exec ';
+const server = `node --import tsx scripts/seed-fixture.ts all && ${exec}node --import tsx apps/server/src/index.ts`;
 
 export default defineConfig({
   testDir: 'e2e',
@@ -49,7 +52,8 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   reporter: [['list']],
-  globalTeardown: './e2e/global-teardown.ts',
+  // Only the runner that created the temporary tree owns its cleanup.
+  globalTeardown: suppliedRoot ? undefined : './e2e/global-teardown.ts',
   use: { channel: 'chrome', headless: true, viewport: { width: 1400, height: 1000 } },
   projects: [
     { name: 'prod', use: { baseURL: `http://127.0.0.1:${E2E_PORTS.prod}` } },
@@ -73,7 +77,7 @@ export default defineConfig({
       gracefulShutdown: { signal: 'SIGINT', timeout: 5_000 },
     },
     {
-      command: `exec node node_modules/vite/bin/vite.js --config apps/web/vite.config.ts`,
+      command: `${exec}node node_modules/vite/bin/vite.js --config apps/web/vite.config.ts`,
       // Vite's config calls assertStartupPaths() on serve, which requires SP_DATA_DIR. Share the dev API server's data
       // tree (metadata-only validation, no lock) so a clean environment — CI, a fresh shell — can start the dev web server.
       env: { ...common, SP_PORT: String(E2E_PORTS.devApi), SP_WEB_PORT: String(E2E_PORTS.devWeb), SP_DATA_DIR: join(root, 'dev'), SP_SECRETS_DIR: join(root, 'dev-secrets') },

@@ -38,21 +38,25 @@ Use **서지 가져오기** in the library to import a UTF-8 `.ris` or `.bib` (B
 
 Older **full snapshots** with backslashes in capture paths still fail validation. Of 84 targeted server tests, 80 passed, three also failed on the baseline commit (POSIX permissions and Windows file locking), and one runs only on Linux. For the Linux setup on Windows, see [Windows (WSL)](#windows-wsl).
 
-Install the [Node.js Windows installer](https://nodejs.org/en/download/) (`.msi`) for Node.js 22 or 24 (the version in [.nvmrc](.nvmrc) is the recommended one). Clone the repository with [Git for Windows](https://git-scm.com/download/win) or download and extract the ZIP. From the Sunlight folder, run this in **PowerShell**:
+Install the [Node.js Windows installer](https://nodejs.org/en/download/) (`.msi`) for Node.js 22 or 24 (the version in [.nvmrc](.nvmrc) is the recommended one). Clone the repository with [Git for Windows](https://git-scm.com/download/win) or download and extract the ZIP. In the Sunlight folder, double-click **`start.cmd`**, or run it in PowerShell or Command Prompt:
 
 ```powershell
-.\start.ps1
+.\start.cmd
 ```
 
-That installs, builds and starts the app. If PowerShell says running scripts is disabled, start it once with `powershell -ExecutionPolicy Bypass -File .\start.ps1`. Open the `http://127.0.0.1:…` address it prints (paste it into your browser); press **Ctrl+C** in the window to stop.
+That installs, builds and starts the app. It runs `start.ps1` even where PowerShell's default policy blocks scripts, without changing that policy. Open the `http://127.0.0.1:…` address it prints (paste it into your browser); press **Ctrl+C** in the window to stop.
 
-Or do the steps yourself:
+Or do the steps yourself. Type `npm.cmd`, not `npm`: the default policy also blocks PowerShell's `npm` script.
 
 ```powershell
-npm ci
-npm run build
-npm run start:user -- --user-data
+npm.cmd ci
+npm.cmd run build
+npm.cmd run start:user -- --user-data
 ```
+
+If a migration fails, paste the printed recovery command into **PowerShell**. The command uses PowerShell quoting even if you launched the app from Command Prompt.
+
+For full snapshots on Windows, run the tool directly with Node. The `npm run data:snapshot` shortcut uses the POSIX shell's `exec` command. To verify a snapshot, run `node --import tsx scripts/data-snapshot.ts verify --snapshot "path to snapshot folder"`.
 
 Your papers, notes and settings live in `%APPDATA%\Sunlight` (next to it, `study_paper-config\` and `study_paper-secrets\`). The database engine (better-sqlite3) ships a prebuilt binary for 64-bit Windows, so no compiler is needed for a normal install. Only if `npm ci` reports it cannot load the SQLite native module (an unusual Node or CPU-architecture combination) install the **[Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/)** with the “Desktop development with C++” workload and run `npm ci` again.
 
@@ -131,7 +135,7 @@ Open **설정** (Settings) from the library or reader to choose how Sunlight rea
 
 **Run Sunlight on a computer where you are the only OS user.** The server listens on `127.0.0.1` and gives each browser that opens the local page the token for this session. On a shared computer, another OS account with access to that port can read or change your library and make paid AI calls using your configured account. Use a private computer or a VM whose local port only you can reach.
 
-If a database migration fails, stop Sunlight and run the recovery command printed by the launcher from this repository. For your usual library, it has the form `npm run db:restore -- --user-data "path to backup.sqlite"`. Keep any custom `SP_DATA_DIR`, `SP_CONFIG_PATH`, and `SP_SECRETS_DIR` set as they were at startup. For a scratch library, use `npm run db:restore -- "path to backup.sqlite"` with its scratch paths set. The command prints where it saved the previous database and papers.
+If a database migration fails, stop Sunlight and run the recovery command printed by the launcher from this repository. For your usual library, it has the form `npm run db:restore -- --user-data "path to backup.sqlite"` (`npm.cmd` on Windows). Keep any custom `SP_DATA_DIR`, `SP_CONFIG_PATH`, and `SP_SECRETS_DIR` set as they were at startup. For a scratch library, use `npm run db:restore -- "path to backup.sqlite"` with its scratch paths set. The command prints where it saved the previous database and papers.
 
 The server listens only on this computer. PDFs, notes, and the SQLite database stay in `${XDG_DATA_HOME:-~/.local/share}/study_paper/` (on Windows, `%APPDATA%\Sunlight`). Next to it are `study_paper-config/` for optional settings and `study_paper-secrets/` for the key. On Linux and macOS the key file is readable only by your OS account (0600), inside a private directory (0700). On Windows those POSIX modes do not apply: the data lives under your per-user `%APPDATA%` profile, and the app restricts data folders on a best-effort basis. Before saving or reading an API key it verifies that the secrets folder and key file grant access only to your account, SYSTEM or local Administrators. If Windows cannot verify this, key storage is unavailable; you can still use the reader. Study-data backups exclude the key.
 
