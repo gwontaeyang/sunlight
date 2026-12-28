@@ -10,7 +10,9 @@ Sunlight is a paper reader that runs on your computer. When you get stuck on a p
 
 ## Quick start
 
-Every setup below needs Node.js 22 or 24 with npm 10 or newer; [.nvmrc](.nvmrc) names the recommended release. Start Sunlight, open the `http://127.0.0.1:…` address it prints (by default [127.0.0.1:4310](http://127.0.0.1:4310/)), and press **Ctrl+C** in the terminal when you're done.
+Use Node.js 22 (22.13 or newer) or 24 with npm 10 or newer. [.nvmrc](.nvmrc) lists the recommended release.
+
+Start Sunlight and open the `http://127.0.0.1:…` address it prints (by default [127.0.0.1:4310](http://127.0.0.1:4310/)). If you started it in a terminal, press **Ctrl+C** there to stop it. If an AI assistant started it in the background, follow the assistant's shutdown instructions.
 
 - [AI-assisted setup](#ai-assisted-setup): paste one request into an AI assistant that can run commands on your computer, and it sets up a sample library.
 - [Linux](#linux), [Windows](#windows), or [macOS](#macos-not-yet-tested) (not yet tested): set it up yourself.
@@ -36,7 +38,7 @@ https://github.com/gwontaeyang/sunlight.git
    Give me a clickable library URL and instructions to stop and restart it.
 ```
 
-**Ready to read your own papers?** Stop the sample server. In a fresh terminal, run `.\start.cmd` on Windows or `./start.sh` on Linux, macOS or WSL. Choose **PDF 올리기** in the library to open a local PDF. If you want live Claude replies, follow [AI settings](#ai-settings) in the app. Keep API keys out of the assistant's chat.
+**Ready to read your own papers?** Stop the sample server and open a fresh terminal in the Sunlight folder. Run `.\start.cmd` on Windows or `./start.sh` on Linux, macOS or WSL. Choose **PDF 올리기** in the library to open a local PDF. If you want live Claude replies, follow [AI settings](#ai-settings) in the app. Keep API keys out of the assistant's chat.
 
 ### Linux
 
@@ -60,7 +62,7 @@ npm run start:user -- --user-data
 
 **Tested on Windows 11 Home x64** with Node.js 22.23.5 and Chrome 159 set to Korean. The production build and the eight targeted browser tests passed. We checked PDF text selection, citation links, and saving and deleting an API key with a test key and a simulated provider. We also restored new and older database backups that contain PNG captures.
 
-Install the [Node.js Windows installer](https://nodejs.org/en/download/) (`.msi`) for Node.js 22 or 24 (the version in [.nvmrc](.nvmrc) is the recommended one). Clone the repository with [Git for Windows](https://git-scm.com/download/win) or download and extract the ZIP. In the Sunlight folder, double-click **`start.cmd`**, or run it in PowerShell or Command Prompt:
+Use the [Windows installer](https://nodejs.org/en/download/) (`.msi`) for Node.js 22 (22.13 or newer) or 24. Clone the repository with [Git for Windows](https://git-scm.com/download/win) or download and extract the ZIP. In the Sunlight folder, double-click **`start.cmd`**, or run it in PowerShell or Command Prompt.
 
 ```powershell
 .\start.cmd
@@ -108,14 +110,14 @@ node --import tsx apps/server/src/index.ts
 - If a migration fails, paste the printed recovery command into **PowerShell**. The command uses PowerShell quoting even if you launched the app from Command Prompt.
 - For Claude Code subscription mode, Sunlight looks for `claude.exe` on your PATH. You can also set `$env:SP_CLAUDE_BIN` to the full path of the executable before starting Sunlight. Prefer the native executable for multi-line prompts. A `.cmd` or `.bat` launcher passes arguments through the Windows command shell.
 - For full snapshots, run the tool directly with Node, because the `npm run data:snapshot` shortcut uses the POSIX shell's `exec` command. To verify a snapshot, run `node --import tsx scripts/data-snapshot.ts verify --snapshot "path to snapshot folder"`. Older full snapshots with backslashes in capture paths still fail validation.
-- The database engine (better-sqlite3) ships a prebuilt binary for 64-bit Windows, so no compiler is needed for a normal install. Only if `npm ci` reports it cannot load the SQLite native module (an unusual Node or CPU-architecture combination) install the **[Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/)** with the “Desktop development with C++” workload and run `npm ci` again.
+- If the SQLite module fails to load, run `node -p "process.arch"` and check that Node.js reports `x64` or `arm64`. Both architectures have prebuilt binaries. If needed, switch to the version in [.nvmrc](.nvmrc). In the Sunlight folder, run `npm.cmd ci` followed by `npm.cmd run doctor`. The `better-sqlite3` check tests loading the module and backing up a database.
 - To use the Linux setup instead, follow the [Linux](#linux) steps inside your **WSL** distribution, then open the printed address in your Windows browser.
 
 ### macOS (not yet tested)
 
 Nobody has run Sunlight on a Mac yet. It takes the same code path as Linux, and the database engine (better-sqlite3) ships prebuilt binaries for Apple Silicon and Intel Macs, so it should work, but this is unverified. If you try it, please follow [Checking Sunlight on a Mac](#checking-sunlight-on-a-mac) and report what you find.
 
-Install Node.js 22 or 24 with the macOS installer (`.pkg`) from [nodejs.org](https://nodejs.org/en/download/), or with nvm. Then clone the repository and start the app in Terminal. If Apple's Command Line Tools are missing, the first `git` command offers to install them.
+Install Node.js 22 (22.13 or newer) or 24 with the macOS installer (`.pkg`) from [nodejs.org](https://nodejs.org/en/download/), or with nvm. Then clone the repository and start the app in Terminal. If Apple's Command Line Tools are missing, the first `git` command offers to install them.
 
 ```sh
 git clone https://github.com/gwontaeyang/sunlight.git
@@ -127,7 +129,11 @@ Press **Control+C** in Terminal to stop. Your library lives where it does on Lin
 
 ### If the port is busy
 
-If port 4310 is busy, Sunlight picks the next free port and prints its address — open the one it prints. To pin a specific port instead, set `SP_PORT=4595` before starting (an explicit port is never moved; if it is busy, Sunlight says so and stops).
+If port 4310 is busy, Sunlight picks the next free port and prints its address. To choose a port, run the command for your shell in the same terminal where you'll start Sunlight. If that port is busy, Sunlight reports the error and stops.
+
+- PowerShell — `$env:SP_PORT = '4468'`
+- Command Prompt — `set "SP_PORT=4468"`
+- Bash or Zsh — `export SP_PORT=4468`
 
 ## Read a paper
 

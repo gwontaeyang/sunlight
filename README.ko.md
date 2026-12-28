@@ -10,7 +10,9 @@ Sunlight는 내 컴퓨터에서 쓰는 논문 리더입니다. 읽다가 막히�
 
 ## 빠른 시작
 
-아래 방법 모두 Node.js 22 또는 24와 npm 10 이상이 필요합니다. 권장 버전은 [.nvmrc](.nvmrc)에 적혀 있습니다. 앱을 시작하면 찍히는 `http://127.0.0.1:…` 주소(기본값 [127.0.0.1:4310](http://127.0.0.1:4310/))를 열고, 다 쓰면 터미널에서 **Ctrl+C**를 눌러 끄세요.
+Node.js 22(22.13 이상) 또는 24와 npm 10 이상이 필요합니다. 권장 버전은 [.nvmrc](.nvmrc)에 적혀 있습니다.
+
+앱을 시작하면 표시되는 `http://127.0.0.1:…` 주소(기본값 [127.0.0.1:4310](http://127.0.0.1:4310/))를 여세요. 터미널에서 직접 실행했다면 그 창에서 **Ctrl+C**로 종료하세요. AI가 백그라운드에서 실행했다면 AI가 안내한 방법으로 종료하세요.
 
 - [AI로 설치하기](#ai로-설치하기): 터미널을 쓸 수 있는 AI 도구에 요청문 하나를 붙여 넣으면 샘플 서재까지 준비해 줍니다.
 - [Linux](#linux), [Windows](#windows), [macOS](#macos-아직-테스트-전)(아직 테스트 전): 직접 설치합니다.
@@ -35,7 +37,7 @@ https://github.com/gwontaeyang/sunlight.git
    클릭할 수 있는 서재 주소와 종료 방법, 다음에 다시 실행하는 방법을 알려 줘.
 ```
 
-**내 논문으로 시작하려면** 샘플 서버를 종료하고 새 터미널에서 Windows는 `.\start.cmd`, Linux·macOS·WSL은 `./start.sh`를 실행하세요. 서재에서 **PDF 올리기**를 누르면 바로 읽을 수 있습니다. 실제 Claude 답변이 필요할 때만 앱에서 [AI 설정](#ai-설정)을 진행하세요. API 키는 설치를 맡긴 AI의 채팅창에 붙여 넣지 마세요.
+**내 논문으로 시작하려면** 샘플 서버를 종료하고 Sunlight 폴더에서 새 터미널을 여세요. Windows에서는 `.\start.cmd`, Linux·macOS·WSL에서는 `./start.sh`를 실행하세요. 서재에서 **PDF 올리기**를 누르면 바로 읽을 수 있습니다. 실제 Claude 답변이 필요할 때만 앱에서 [AI 설정](#ai-설정)을 진행하세요. API 키는 설치를 맡긴 AI의 채팅창에 붙여 넣지 마세요.
 
 ### Linux
 
@@ -59,7 +61,7 @@ npm run start:user -- --user-data
 
 **Windows 11 Home x64에서 테스트했습니다.** Node.js 22.23.5와 한국어 Chrome 159 환경에서 배포용 빌드와 브라우저 테스트 8개가 모두 통과했습니다. PDF 글자 선택과 인용 링크를 확인했고, 테스트 키와 모의 서버로 API 키 저장·삭제를 검증했습니다. PNG 캡처가 있는 Windows DB 백업은 새 버전과 구버전 모두 복원했습니다.
 
-[Node.js Windows 설치 파일](https://nodejs.org/en/download/)(`.msi`)을 Node.js 22 또는 24 버전으로 설치하세요([.nvmrc](.nvmrc)의 버전이 권장값입니다). 저장소는 [Git for Windows](https://git-scm.com/download/win)로 clone하거나 ZIP으로 받아 풀면 됩니다. Sunlight 폴더의 **`start.cmd`**를 더블클릭하거나, PowerShell이나 명령 프롬프트에서 실행하세요.
+[Windows 설치 파일](https://nodejs.org/en/download/)(`.msi`)로 Node.js 22(22.13 이상) 또는 24를 설치하세요. 저장소는 [Git for Windows](https://git-scm.com/download/win)로 clone하거나 ZIP으로 받아 풀면 됩니다. Sunlight 폴더의 **`start.cmd`**를 더블클릭하거나, PowerShell이나 명령 프롬프트에서 실행하세요.
 
 ```powershell
 .\start.cmd
@@ -107,14 +109,14 @@ node --import tsx apps/server/src/index.ts
 - 마이그레이션에 실패하면 화면에 나온 복원 명령을 **PowerShell**에 붙여 넣으세요. 명령 프롬프트에서 앱을 시작했더라도 복원 경로의 작은따옴표는 PowerShell 문법을 따릅니다.
 - Claude Code 구독을 선택하면 Sunlight가 PATH에서 `claude.exe`를 찾습니다. 다른 위치에 설치했다면 실행 전에 PowerShell에서 `$env:SP_CLAUDE_BIN`에 실행 파일의 전체 경로를 지정하세요. 여러 줄 프롬프트를 전달할 때는 `claude.exe`를 권장합니다. `.cmd`와 `.bat` 실행기는 Windows 명령 셸을 거칩니다.
 - 전체 스냅샷 도구는 Node로 직접 실행하세요. `npm run data:snapshot`이 사용하는 POSIX 셸의 `exec`를 Windows에서 실행할 수 없기 때문입니다. 예를 들어 `node --import tsx scripts/data-snapshot.ts verify --snapshot "스냅샷 폴더 경로"`로 검증할 수 있습니다. 캡처 경로에 역슬래시가 남아 있는 구버전 전체 스냅샷은 여전히 검증에 실패합니다.
-- DB 엔진(better-sqlite3)은 64비트 Windows용 미리 빌드된 바이너리를 함께 배포하므로, 일반적인 설치에는 컴파일러가 필요 없습니다. `npm ci`가 SQLite 네이티브 모듈을 불러오지 못한다고 할 때만(흔치 않은 Node·CPU 아키텍처 조합) **[Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/)**의 “C++를 사용한 데스크톱 개발” 워크로드를 설치하고 `npm ci`를 다시 실행하세요.
+- SQLite 모듈을 불러오지 못하면 `node -p "process.arch"`로 Node.js가 `x64` 또는 `arm64`인지 확인하세요. 두 아키텍처용 모듈은 미리 빌드되어 있습니다. 필요하면 [.nvmrc](.nvmrc)의 권장 버전으로 바꾸고, Sunlight 폴더에서 `npm.cmd ci`와 `npm.cmd run doctor`를 차례로 실행하세요. `better-sqlite3` 항목에서 모듈 로드와 백업 결과를 확인할 수 있습니다.
 - Linux 방식으로 쓰려면 **WSL** 배포판 안에서 위의 [Linux](#linux) 절차를 따른 뒤, 출력된 주소를 Windows 브라우저에서 여세요.
 
 ### macOS (아직 테스트 전)
 
 아직 Mac에서 Sunlight를 실행해 본 적이 없습니다. Linux와 같은 코드 경로를 쓰고, DB 엔진(better-sqlite3)은 Apple Silicon과 Intel Mac용 미리 빌드된 바이너리를 함께 배포하므로 동작할 것으로 예상하지만 검증하지는 않았습니다. 직접 실행해 보신다면 [Mac에서 확인하기](#mac에서-확인하기)를 따라 결과를 알려 주세요.
 
-[nodejs.org](https://nodejs.org/en/download/)의 macOS 설치 파일(`.pkg`)이나 nvm으로 Node.js 22 또는 24를 설치하세요. 그다음 터미널에서 저장소를 clone하고 앱을 시작합니다. Apple Command Line Tools가 없으면 처음 `git`을 실행할 때 설치 창이 뜹니다.
+[nodejs.org](https://nodejs.org/en/download/)의 macOS 설치 파일(`.pkg`)이나 nvm으로 Node.js 22(22.13 이상) 또는 24를 설치하세요. 그다음 터미널에서 저장소를 clone하고 앱을 시작합니다. Apple Command Line Tools가 없으면 처음 `git`을 실행할 때 설치 창이 뜹니다.
 
 ```sh
 git clone https://github.com/gwontaeyang/sunlight.git
@@ -126,7 +128,11 @@ cd sunlight
 
 ### 포트가 사용 중일 때
 
-기본 포트(4310)가 사용 중이면 Sunlight가 다음 빈 포트를 골라 주소를 출력하니 그 주소를 여세요. 특정 포트로 고정하려면 시작 전에 `SP_PORT=4595`를 설정하세요(명시한 포트는 옮기지 않고, 사용 중이면 그대로 알리고 멈춥니다).
+기본 포트(4310)가 사용 중이면 Sunlight가 다음 빈 포트를 찾아 주소를 표시합니다. 포트를 직접 지정하려면 앱을 시작할 터미널에서 아래 명령 중 하나를 먼저 실행하세요. 지정한 포트가 이미 사용 중이면 앱이 오류를 알리고 멈춥니다.
+
+- PowerShell에서 `$env:SP_PORT = '4468'`
+- 명령 프롬프트에서 `set "SP_PORT=4468"`
+- Bash나 Zsh에서 `export SP_PORT=4468`
 
 ## 논문 한 편 읽기
 
