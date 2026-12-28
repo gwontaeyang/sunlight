@@ -1,6 +1,6 @@
 # Sunlight (study_paper)
 
-[한국어](README.ko.md) · [Quick start](#quick-start) · [AI settings](#ai-settings) · [MIT license](LICENSE)
+[한국어](README.ko.md) · [Quick start](#quick-start) · [AI-assisted setup](#ai-assisted-setup) · [Windows sample library](#windows-sample-library) · [AI settings](#ai-settings) · [MIT license](LICENSE)
 
 Sunlight is a paper reader that runs on your computer. When you get stuck on a paragraph, select it and ask Claude. Click a verified quote in the answer to see the line in the PDF, then pick up where you left off.
 
@@ -10,13 +10,43 @@ Sunlight is a paper reader that runs on your computer. When you get stuck on a p
 
 ## Quick start
 
+Every setup below needs Node.js 22 or 24 with npm 10 or newer; [.nvmrc](.nvmrc) names the recommended release. Start Sunlight, open the `http://127.0.0.1:…` address it prints (by default [127.0.0.1:4310](http://127.0.0.1:4310/)), and press **Ctrl+C** in the terminal when you're done.
+
+- [AI-assisted setup](#ai-assisted-setup): paste one request into an AI assistant that can run commands on your computer, and it sets up a sample library.
+- [Linux](#linux), [Windows](#windows), or [macOS](#macos-not-yet-tested) (not yet tested): set it up yourself.
+
+### AI-assisted setup
+
+Paste this request into an AI assistant that **can run terminal commands on your computer**. You can try four sample papers without downloading the repository yourself.
+
+```text
+Install Sunlight on my computer and start the sample library.
+https://github.com/gwontaeyang/sunlight.git
+
+1. Use the Sunlight checkout I already have open, or clone it into a new
+   folder. Preserve my files and personal library. Don't edit the source.
+2. Check my OS, Node.js and npm versions against the README and .nvmrc.
+   Run npm ci and npm run build. Use npm.cmd on Windows.
+3. Adapt the README's sample library example to my shell. Keep data,
+   config and secrets in separate folders under .sunlight-dev/demo.
+   Set SP_LLM=mock and SP_NETWORK=off. Only if the sample database is
+   missing, run npm run seed:fixture -- all to add four papers.
+4. Run node --import tsx apps/server/src/index.ts on a free port on
+   127.0.0.1. Check that a sample PDF opens and leave the server running.
+   Give me a clickable library URL and instructions to stop and restart it.
+```
+
+**Ready to read your own papers?** Stop the sample server. In a fresh terminal, run `.\start.cmd` on Windows or `./start.sh` on Linux, macOS or WSL. Choose **PDF 올리기** in the library to open a local PDF. If you want live Claude replies, follow [AI settings](#ai-settings) in the app. Keep API keys out of the assistant's chat.
+
+### Linux
+
 On Linux x64 with glibc, use Node.js 22 (22.13 or newer) or 24 — an even-numbered LTS release — with npm 10 or newer. [.nvmrc](.nvmrc) pins the recommended release, so with nvm you can run `nvm install && nvm use` from the Sunlight folder. Then start the app:
 
 ```sh
 ./start.sh
 ```
 
-That installs, builds and starts the app. Open the `http://127.0.0.1:…` address it prints; press Ctrl+C to stop.
+That installs, builds and starts the app.
 
 Install Node from [nodejs.org](https://nodejs.org) or nvm, not your Linux distribution's `npm` package (it is often broken). Or do the steps yourself:
 
@@ -26,17 +56,9 @@ npm run build
 npm run start:user -- --user-data
 ```
 
-Open the library and paste in an arXiv ID, or drop one or more local PDFs beside the import box. Each file can be up to 50 MiB. Sunlight imports them in order and shows which files were saved, which were duplicates, and which failed. Once the paper is there, you can read, highlight, and take notes before setting up AI. Press **Ctrl+C** in the terminal when you're done. [Open Sunlight](http://127.0.0.1:4310/)
+### Windows
 
-If port 4310 is busy, Sunlight picks the next free port and prints its address — open the one it prints. To pin a specific port instead, set `SP_PORT=4595` before starting (an explicit port is never moved; if it is busy, Sunlight says so and stops).
-
-Use **서지 가져오기** in the library to import a UTF-8 `.ris` or `.bib` (BibTeX, such as a Zotero export) bibliography. Each entry shows whether it was saved, already present, or skipped. You can stop the remaining entries and keep those already saved. These records store bibliographic details locally. To read a PDF from arXiv, import its ID separately.
-
-### Windows (native)
-
-**Tested on Windows 11 Home x64** with Node.js 22.23.5 and Chrome 159 set to Korean. The production build and all eight targeted browser tests passed. We verified PDF text selection, citation links, and local API key storage using a test key and a simulated provider. We also restored both new and older Windows database backups containing PNG captures.
-
-Older **full snapshots** with backslashes in capture paths still fail validation. Of 84 targeted server tests, 80 passed, three also failed on the baseline commit (POSIX permissions and Windows file locking), and one runs only on Linux. For the Linux setup on Windows, see [Windows (WSL)](#windows-wsl).
+**Tested on Windows 11 Home x64** with Node.js 22.23.5 and Chrome 159 set to Korean. The production build and the eight targeted browser tests passed. We checked PDF text selection, citation links, and saving and deleting an API key with a test key and a simulated provider. We also restored new and older database backups that contain PNG captures.
 
 Install the [Node.js Windows installer](https://nodejs.org/en/download/) (`.msi`) for Node.js 22 or 24 (the version in [.nvmrc](.nvmrc) is the recommended one). Clone the repository with [Git for Windows](https://git-scm.com/download/win) or download and extract the ZIP. In the Sunlight folder, double-click **`start.cmd`**, or run it in PowerShell or Command Prompt:
 
@@ -44,7 +66,7 @@ Install the [Node.js Windows installer](https://nodejs.org/en/download/) (`.msi`
 .\start.cmd
 ```
 
-That installs, builds and starts the app. It runs `start.ps1` even where PowerShell's default policy blocks scripts, without changing that policy. Open the `http://127.0.0.1:…` address it prints (paste it into your browser); press **Ctrl+C** in the window to stop.
+That installs, builds and starts the app. It runs `start.ps1` even where PowerShell's default policy blocks scripts, without changing that policy.
 
 Or do the steps yourself. Type `npm.cmd`, not `npm`: the default policy also blocks PowerShell's `npm` script.
 
@@ -54,17 +76,40 @@ npm.cmd run build
 npm.cmd run start:user -- --user-data
 ```
 
-If a migration fails, paste the printed recovery command into **PowerShell**. The command uses PowerShell quoting even if you launched the app from Command Prompt.
+#### Windows sample library
 
-For full snapshots on Windows, run the tool directly with Node. The `npm run data:snapshot` shortcut uses the POSIX shell's `exec` command. To verify a snapshot, run `node --import tsx scripts/data-snapshot.ts verify --snapshot "path to snapshot folder"`.
+Try the reader with four sample papers **without signing in to Claude or entering an API key**. The AI panel shows example replies. Sunlight keeps requests to arXiv and other external services disabled.
 
-Your papers, notes and settings live in `%APPDATA%\Sunlight` (next to it, `study_paper-config\` and `study_paper-secrets\`). The database engine (better-sqlite3) ships a prebuilt binary for 64-bit Windows, so no compiler is needed for a normal install. Only if `npm ci` reports it cannot load the SQLite native module (an unusual Node or CPU-architecture combination) install the **[Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/)** with the “Desktop development with C++” workload and run `npm ci` again.
+Open a **new PowerShell window** in the Sunlight folder. On a fresh checkout, run `npm.cmd ci` and `npm.cmd run build` as described in [Windows](#windows). Once the app is built, run this block.
 
-For Claude Code subscription mode, Sunlight looks for `claude.exe` on your PATH. You can also set `$env:SP_CLAUDE_BIN` to the full path of the executable before starting Sunlight. Prefer the native executable for multi-line prompts. A `.cmd` or `.bat` launcher passes arguments through the Windows command shell.
+```powershell
+$demo = Join-Path $PWD '.sunlight-dev\demo'
+$env:SP_DATA_DIR = Join-Path $demo 'data'
+$env:SP_CONFIG_PATH = Join-Path $demo 'config\config.json'
+$env:SP_SECRETS_DIR = Join-Path $demo 'secrets'
+$env:SP_LLM = 'mock'
+$env:SP_NETWORK = 'off'
+$env:SP_PORT = '4467'
 
-### Windows (WSL)
+if (-not (Test-Path -LiteralPath "$env:SP_DATA_DIR\db\study_paper.sqlite")) {
+    npm.cmd run seed:fixture -- all
+    if ($LASTEXITCODE -ne 0) { throw 'Sample setup failed' }
+}
+node --import tsx apps/server/src/index.ts
+```
 
-Follow the Linux quick start inside your **WSL** distribution, then open the printed `http://127.0.0.1:…` address in your Windows browser.
+1. When you see `listening on`, [open the library](http://127.0.0.1:4467/) or [go straight to a sample PDF](http://127.0.0.1:4467/paper/00000000-0000-4000-8000-000000000004). If that port is busy, change `SP_PORT` and open the address the server prints.
+2. Select a sentence and press **E** for an explanation or **N** to add a note. Hold **Ctrl** and drag over a figure, then choose **영역 하이라이트** to save an area highlight.
+3. Press **Ctrl+C** in PowerShell to stop. Running the block again keeps your notes and highlights in `.sunlight-dev\demo`. To return to your usual library, close that window and double-click `start.cmd`.
+
+#### Notes for Windows
+
+- Your papers, notes and settings live in `%APPDATA%\Sunlight` (next to it, `study_paper-config\` and `study_paper-secrets\`).
+- If a migration fails, paste the printed recovery command into **PowerShell**. The command uses PowerShell quoting even if you launched the app from Command Prompt.
+- For Claude Code subscription mode, Sunlight looks for `claude.exe` on your PATH. You can also set `$env:SP_CLAUDE_BIN` to the full path of the executable before starting Sunlight. Prefer the native executable for multi-line prompts. A `.cmd` or `.bat` launcher passes arguments through the Windows command shell.
+- For full snapshots, run the tool directly with Node, because the `npm run data:snapshot` shortcut uses the POSIX shell's `exec` command. To verify a snapshot, run `node --import tsx scripts/data-snapshot.ts verify --snapshot "path to snapshot folder"`. Older full snapshots with backslashes in capture paths still fail validation.
+- The database engine (better-sqlite3) ships a prebuilt binary for 64-bit Windows, so no compiler is needed for a normal install. Only if `npm ci` reports it cannot load the SQLite native module (an unusual Node or CPU-architecture combination) install the **[Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/)** with the “Desktop development with C++” workload and run `npm ci` again.
+- To use the Linux setup instead, follow the [Linux](#linux) steps inside your **WSL** distribution, then open the printed address in your Windows browser.
 
 ### macOS (not yet tested)
 
@@ -78,38 +123,23 @@ cd sunlight
 ./start.sh
 ```
 
-Open the printed `http://127.0.0.1:…` address; press **Control+C** in Terminal to stop. Your library lives where it does on Linux (see [Data and privacy](#data-and-privacy)). Finder hides `~/.local`: press **Shift+Command+G** and paste `~/.local/share/study_paper` to open it. For Claude Code subscription mode, Sunlight looks for `claude` on your PATH; if it is installed elsewhere, set `SP_CLAUDE_BIN` to its full path before starting.
+Press **Control+C** in Terminal to stop. Your library lives where it does on Linux (see [Data and privacy](#data-and-privacy)). Finder hides `~/.local`: press **Shift+Command+G** and paste `~/.local/share/study_paper` to open it. For Claude Code subscription mode, Sunlight looks for `claude` on your PATH; if it is installed elsewhere, set `SP_CLAUDE_BIN` to its full path before starting.
 
-#### Checking Sunlight on a Mac
+### If the port is busy
 
-Run these steps in the Sunlight folder after `./start.sh` has installed and built the app.
-
-1. Note the Mac's chip (Apple menu → **About This Mac**), the macOS version, and the output of `node --version` and `npm --version`.
-2. Run the automated checks. They use a scratch library inside the Sunlight folder and a simulated AI, so they don't touch your own library or call Claude. The browser tests need [Google Chrome](https://www.google.com/chrome/). Keep the output of any command that fails.
-
-   ```sh
-   export SP_DATA_DIR="$PWD/.sunlight-dev/data"
-   export SP_CONFIG_PATH="$PWD/.sunlight-dev/config/config.json"
-   export SP_SECRETS_DIR="$PWD/.sunlight-dev/secrets"
-   export SP_LLM=mock SP_NETWORK=off
-   npm run doctor
-   npm run typecheck
-   npm test
-   npm run test:e2e
-   ```
-
-3. Try the app by hand. Open a new Terminal window (so the variables above are not set) and run `./start.sh`.
-   - Import a paper by arXiv ID, and drop a local PDF into the library.
-   - Drag across a few lines of PDF text. The selection should cover exactly the words under the pointer. On Korean-language Windows it was shifted until we fixed it.
-   - Hold **Control** and drag around a figure. Sunlight checks only the Control key here, and on a Mac Control-click opens the context menu, so this is the step most likely to fail. Note what happens.
-   - Highlight a line and press **N** to leave a note. Stop with Control+C, start again, and check that the paper, highlight and note are still there.
-   - If you use Claude Code, choose **Claude Code 구독** under **설정** and ask about a selected line.
-   - If you like, repeat the reading steps in Safari.
-4. Open an issue at [github.com/gwontaeyang/sunlight/issues](https://github.com/gwontaeyang/sunlight/issues). Include the details from step 1, which checks passed or failed (with their output), and anything that looked wrong in step 3. A screenshot helps.
+If port 4310 is busy, Sunlight picks the next free port and prints its address — open the one it prints. To pin a specific port instead, set `SP_PORT=4595` before starting (an explicit port is never moved; if it is busy, Sunlight says so and stops).
 
 ## Read a paper
 
+### Add papers
+
+Open the library and paste in an arXiv ID, or drop one or more local PDFs beside the import box. Each file can be up to 50 MiB. Sunlight imports them in order and shows which files were saved, which were duplicates, and which failed. Once the paper is there, you can read, highlight, and take notes before setting up AI.
+
 For a local PDF, Sunlight takes the title from its metadata or filename (you can edit it in the library). Embedded PDF bookmarks become the table of contents; without them, Sunlight looks for headings in the layout, and an image-only scan may have no outline or selectable text. For an uploaded PDF, quotes are checked against the text extracted from each page (an image-only scan has none to check), but equation deep reading is unavailable, and large documents use sampled text for AI context.
+
+Use **서지 가져오기** in the library to import a UTF-8 `.ris` or `.bib` (BibTeX, such as a Zotero export) bibliography. Each entry shows whether it was saved, already present, or skipped. You can stop the remaining entries and keep those already saved. These records store bibliographic details locally. To read a PDF from arXiv, import its ID separately.
+
+### Bookmark a page
 
 To mark a page for yourself, open **내 페이지 북마크** in the outline, name the current page and save it. Select the name to return to that page the next time you open the paper.
 
@@ -201,3 +231,30 @@ npm run test:e2e
 ```
 
 Browser tests use locally installed Google Chrome. The maintainer runbook calls `npm run live:e2e -- <check-args|init|import|run|evaluate|post-check> …`. Its `RESUME=1 EVALUATE=1` mode rechecks saved results (LLM 0 calls). The reader uses [PDF.js](https://github.com/mozilla/pdf.js), [KaTeX](https://github.com/KaTeX/KaTeX), SQLite, and the official [Anthropic TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript). Sunlight is [MIT licensed](LICENSE). Other components retain their own licenses. [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+## Checking Sunlight on a Mac
+
+Sunlight has not been tested on [macOS](#macos-not-yet-tested) yet. If you have a Mac, run these steps in the Sunlight folder after `./start.sh` has installed and built the app.
+
+1. Note the Mac's chip (Apple menu → **About This Mac**), the macOS version, and the output of `node --version` and `npm --version`.
+2. Run the automated checks. They use a scratch library inside the Sunlight folder and a simulated AI, so they don't touch your own library or call Claude. The browser tests need [Google Chrome](https://www.google.com/chrome/). Keep the output of any command that fails.
+
+   ```sh
+   export SP_DATA_DIR="$PWD/.sunlight-dev/data"
+   export SP_CONFIG_PATH="$PWD/.sunlight-dev/config/config.json"
+   export SP_SECRETS_DIR="$PWD/.sunlight-dev/secrets"
+   export SP_LLM=mock SP_NETWORK=off
+   npm run doctor
+   npm run typecheck
+   npm test
+   npm run test:e2e
+   ```
+
+3. Try the app by hand. Open a new Terminal window (so the variables above are not set) and run `./start.sh`.
+   - Import a paper by arXiv ID, and drop a local PDF into the library.
+   - Drag across a few lines of PDF text. The selection should cover exactly the words under the pointer. On Korean-language Windows it was shifted until we fixed it.
+   - Hold **Control** and drag around a figure. Sunlight checks only the Control key here, and on a Mac Control-click opens the context menu, so this is the step most likely to fail. Note what happens.
+   - Highlight a line and press **N** to leave a note. Stop with Control+C, start again, and check that the paper, highlight and note are still there.
+   - If you use Claude Code, choose **Claude Code 구독** under **설정** and ask about a selected line.
+   - If you like, repeat the reading steps in Safari.
+4. Open an issue at [github.com/gwontaeyang/sunlight/issues](https://github.com/gwontaeyang/sunlight/issues). Include the details from step 1, which checks passed or failed (with their output), and anything that looked wrong in step 3. A screenshot helps.
